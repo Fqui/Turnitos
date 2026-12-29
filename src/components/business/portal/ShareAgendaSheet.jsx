@@ -80,7 +80,13 @@ function ChipGroup({ label, choices, value, onChange }) {
 
 export default function ShareAgendaSheet({ business, onClose }) {
     const [phone] = useState(isPhoneLayout);
-    const options = useMemo(() => getAgendaOptions(business), [business]);
+    // Courts: one option per sport with its shortest turn. The story shows when a game can start;
+    // the player picks how long when booking
+    const options = useMemo(() => {
+        const all = getAgendaOptions(business);
+        if (all[0]?.kind !== 'sport') return all;
+        return all.filter(o => !all.some(other => other.sport === o.sport && other.duration < o.duration));
+    }, [business]);
     const isSport = options[0]?.kind === 'sport';
     const [dayCount, setDayCount] = useState(isSport ? 3 : 5);
     const [optionKey, setOptionKey] = useState(() => options[0]?.key || null);
@@ -213,7 +219,7 @@ export default function ShareAgendaSheet({ business, onClose }) {
             bandDays,
             courtCount: option?.courts?.length || 1,
             sport: option?.sport,
-            durationLabel: option?.kind === 'sport' ? `${option.duration} min` : ''
+            durationLabel: ''
         });
     }, [assets, ownPhoto, activeTemplate, business, link, days, maxPerDay, board, weekDates, boardDay, bandDays, option]);
 
@@ -342,9 +348,9 @@ export default function ShareAgendaSheet({ business, onClose }) {
     );
 
     // Courts of one sport: only the turn length changes ("60 min"); several sports also name it
-    const oneSport = options.every(o => o.kind === 'sport' && o.sport === options[0]?.sport);
-    const optionLabel = option?.kind === 'rental' ? 'Duración' : option?.kind === 'sport' ? (oneSport ? 'Duración del turno' : 'Deporte y duración del turno') : 'Servicio (define la duración de los huecos)';
-    const optionText = (o) => (oneSport ? `${o.duration} min` : o.label);
+    const isSportOption = option?.kind === 'sport';
+    const optionLabel = option?.kind === 'rental' ? 'Duración' : isSportOption ? 'Deporte' : 'Servicio (define la duración de los huecos)';
+    const optionText = (o) => (o.kind === 'sport' ? o.label.split(' · ')[0] : o.label);
     const usesPhoto = PHOTO_TEMPLATES.includes(activeTemplate);
 
     const controls = (
