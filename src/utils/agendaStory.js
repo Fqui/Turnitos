@@ -14,10 +14,11 @@ export const STORY_TEMPLATES = [
 // Courts: 'board' (one day, court by court) and 'bands' (several days in morning/afternoon/night) first
 export const SPORT_STORY_TEMPLATES = [
     { key: 'board', label: 'Tablero', perCourt: true },
-    { key: 'bands', label: 'Franjas con foto', perCourt: true },
-    { key: 'brand', label: 'Color del negocio' },
-    { key: 'photo', label: 'Con foto' }
+    { key: 'bands', label: 'Franjas', perCourt: true }
 ];
+
+// Templates that draw a photo (the cover, or one picked for the story)
+export const PHOTO_TEMPLATES = ['board', 'bands', 'photo'];
 
 export const getStoryTemplates = (option) => (option?.kind === 'sport' ? SPORT_STORY_TEMPLATES : STORY_TEMPLATES);
 
@@ -408,7 +409,13 @@ function sportAccent(color) {
 function drawSportBackground(ctx, data, height, accent) {
     if (data.cover) {
         const frame = data.coverFrame || { x: 50, y: 50, z: 1 };
+        // Clipped: a tall photo would otherwise spill below the area
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, STORY_WIDTH, height);
+        ctx.clip();
         drawCover(ctx, data.cover, 0, 0, STORY_WIDTH, height, frame, frame.z);
+        ctx.restore();
         return true;
     }
     const glow = ctx.createRadialGradient(STORY_WIDTH * 0.75, 0, 40, STORY_WIDTH * 0.75, 0, height * 1.1);
@@ -435,13 +442,10 @@ function drawTag(ctx, text, x, centerY, { bg, fg, size = 40, height = 72, padX =
     return width;
 }
 
-function drawBoard(ctx, data) {
-    const { accent, accentInk } = sportAccent(data.color);
-    const board = data.board || { courts: [], rows: [] };
+// Dark story with the photo on top fading into the background, logo and name over it
+function drawPhotoHeader(ctx, data, accent, photoH = 760) {
     ctx.fillStyle = INK;
     ctx.fillRect(0, 0, STORY_WIDTH, STORY_HEIGHT);
-
-    const photoH = 760;
     drawSportBackground(ctx, data, photoH, accent);
     const shade = ctx.createLinearGradient(0, 0, 0, photoH);
     shade.addColorStop(0, 'rgba(14,20,17,0.25)');
@@ -467,6 +471,12 @@ function drawBoard(ctx, data) {
     ctx.textBaseline = 'middle';
     ctx.fillText(data.name, PAD_X + logoSize + 26, 96 + logoSize / 2);
     ctx.restore();
+}
+
+function drawBoard(ctx, data) {
+    const { accent, accentInk } = sportAccent(data.color);
+    const board = data.board || { courts: [], rows: [] };
+    drawPhotoHeader(ctx, data, accent);
 
     // Title and tags
     ctx.fillStyle = '#ffffff';
@@ -481,7 +491,7 @@ function drawBoard(ctx, data) {
     }
 
     // Grid: one column per court
-    const top = 800;
+    const gridTop = 800;
     const bottom = 1610;
     const hourW = 170;
     const gap = 14;
@@ -489,8 +499,11 @@ function drawBoard(ctx, data) {
     const colW = (CONTENT_W - hourW - gap * cols) / cols;
     const headerH = 50;
     const rows = board.rows;
-    const cellH = rows.length > 0 ? Math.min(92, (bottom - top - headerH - gap - gap * (rows.length - 1)) / rows.length) : 92;
-    const cellText = Math.round(Math.min(36, cellH * 0.4));
+    const cellH = rows.length > 0 ? Math.min(128, (bottom - gridTop - headerH - gap - gap * (rows.length - 1)) / rows.length) : 92;
+    const cellText = Math.round(Math.min(40, cellH * 0.4));
+    // Few rows: the grid sits in the middle of the free space instead of leaving a gap below
+    const gridH = headerH + gap + rows.length * cellH + Math.max(0, rows.length - 1) * gap;
+    const top = gridTop + Math.max(0, (bottom - gridTop - gridH) / 2);
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -549,55 +562,31 @@ function drawBands(ctx, data) {
     const courtCount = Math.max(1, data.courtCount || 1);
     const showDots = courtCount <= 4;
 
-    ctx.fillStyle = '#111512';
-    ctx.fillRect(0, 0, STORY_WIDTH, STORY_HEIGHT);
-    if (!drawSportBackground(ctx, data, STORY_HEIGHT, accent)) {
-        const fallback = ctx.createLinearGradient(0, 0, STORY_WIDTH, STORY_HEIGHT);
-        fallback.addColorStop(0, accent);
-        fallback.addColorStop(1, '#111111');
-        ctx.fillStyle = fallback;
-        ctx.fillRect(0, 0, STORY_WIDTH, STORY_HEIGHT);
-    }
-    const shade = ctx.createLinearGradient(0, 0, 0, STORY_HEIGHT);
-    shade.addColorStop(0, 'rgba(8,12,10,0.55)');
-    shade.addColorStop(0.4, 'rgba(8,12,10,0.78)');
-    shade.addColorStop(1, 'rgba(8,12,10,0.92)');
-    ctx.fillStyle = shade;
-    ctx.fillRect(0, 0, STORY_WIDTH, STORY_HEIGHT);
+    drawPhotoHeader(ctx, data, accent, 700);
 
-    // Logo + name, centered together
-    const logoSize = 86;
-    const name = data.name.toUpperCase();
-    const nameSize = fitFont(ctx, name, 800, 38, SANS, CONTENT_W - logoSize - 20, 24, 1);
-    const groupW = logoSize + 20 + ctx.measureText(name).width;
-    const gx = (STORY_WIDTH - groupW) / 2;
-    drawLogo(ctx, data, gx + logoSize / 2, 150, logoSize, { bg: '#ffffff', fg: INK, family: SANS, weight: 800 });
-    setFont(ctx, 800, nameSize, SANS, 1);
+    // Hook and tag over the photo
+    const hook = SPORT_HOOKS[data.sport] || '¿Sale partido?';
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(name, gx + logoSize + 20, 152);
-
-    // Hook and subtitle
-    const hook = SPORT_HOOKS[data.sport] || '¿Sale partido?';
-    ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    fitFont(ctx, hook, 'italic 800', 150, SANS, CONTENT_W, 80, -5);
-    ctx.fillText(hook, STORY_WIDTH / 2, 380);
-    setFont(ctx, 600, 42, SANS);
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.fillText(data.durationLabel ? `Turnos libres de ${data.durationLabel}` : 'Turnos libres', STORY_WIDTH / 2, 460);
+    fitFont(ctx, hook, 'italic 800', 132, SANS, CONTENT_W, 70, -4);
+    ctx.fillText(hook, PAD_X, 560);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    const tagW = drawTag(ctx, 'Turnos libres', PAD_X, 636, { bg: accent, fg: accentInk });
+    if (data.durationLabel) {
+        drawTag(ctx, `de ${data.durationLabel}`, PAD_X + tagW + 16, 636, { bg: 'rgba(255,255,255,0.14)', fg: '#ffffff' });
+    }
 
     // Day cards, scaled down together when they don't fit
-    const left = 64;
+    const left = PAD_X;
     const cardW = STORY_WIDTH - left * 2;
     const pad = 26;
     const bandH = 66;
     const bandGap = 14;
     const cardH = pad * 2 + bandH * 3 + bandGap * 2;
-    const cardGap = 26;
-    const top = 530;
-    const bottom = showDots ? 1580 : 1640;
+    const cardGap = 22;
+    const top = 712;
+    const bottom = showDots ? 1590 : 1650;
     const natural = days.length * cardH + Math.max(0, days.length - 1) * cardGap;
     const scale = Math.min(1, (bottom - top) / Math.max(1, natural));
     const offsetX = left + (cardW - cardW * scale) / 2;
@@ -609,10 +598,10 @@ function drawBands(ctx, data) {
     days.forEach((day, d) => {
         const y = d * (cardH + cardGap);
         roundRect(ctx, 0, y, cardW, cardH, 30);
-        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillStyle = 'rgba(255,255,255,0.06)';
         ctx.fill();
         ctx.lineWidth = 2;
-        ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+        ctx.strokeStyle = 'rgba(255,255,255,0.1)';
         ctx.stroke();
 
         // Day: short name + big number

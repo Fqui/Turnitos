@@ -9,6 +9,7 @@ import { parseFrame } from '../../../utils/imageFrame';
 import { getAgendaOptions, buildAgendaDays, buildCourtBoard, buildBandDays, nextDates, toDateKey } from '../../../utils/openAgenda';
 import {
     getStoryTemplates,
+    PHOTO_TEMPLATES,
     loadStoryFonts,
     loadStoryImage,
     drawAgendaStory,
@@ -89,6 +90,9 @@ export default function ShareAgendaSheet({ business, onClose }) {
     const [fromHour, setFromHour] = useState(0);
     const [bookingsByDate, setBookingsByDate] = useState(null);
     const [assets, setAssets] = useState(null);
+    // Photo picked from the device for this story only (never uploaded): { url, img }
+    const [ownPhoto, setOwnPhoto] = useState(null);
+    const photoInputRef = useRef(null);
     const [loadError, setLoadError] = useState(false);
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState('');
@@ -170,6 +174,24 @@ export default function ShareAgendaSheet({ business, onClose }) {
         return buildBandDays(business, option, weekDates, bookingsByDate, 3).slice(0, dayCount);
     }, [business, option, weekDates, dayCount, bookingsByDate, isBands]);
 
+    // Free the object URL of the picked photo when it changes or the sheet closes
+    useEffect(() => () => { if (ownPhoto?.url) URL.revokeObjectURL(ownPhoto.url); }, [ownPhoto]);
+
+    const handlePickPhoto = async (event) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file || !file.type.startsWith('image/')) return;
+        const url = URL.createObjectURL(file);
+        const img = await loadStoryImage(url);
+        if (!img) {
+            URL.revokeObjectURL(url);
+            setNotice('No pudimos abrir esa foto. Probá con otra.');
+            return;
+        }
+        setNotice('');
+        setOwnPhoto({ url, img });
+    };
+
     const ready = Boolean(bookingsByDate && assets);
     const hasDays = isBoard ? Boolean(board?.rows.length) : isBands ? bandDays.length > 0 : days.length > 0;
 
@@ -182,8 +204,8 @@ export default function ShareAgendaSheet({ business, onClose }) {
             link,
             color: business?.brand_color || business?.primary_color || business?.button_color || '',
             logo: withImages ? assets.logo : null,
-            cover: withImages ? assets.cover : null,
-            coverFrame: assets.coverFrame,
+            cover: withImages ? (ownPhoto?.img || assets.cover) : null,
+            coverFrame: ownPhoto ? { x: 50, y: 50, z: 1 } : assets.coverFrame,
             days,
             columns: maxPerDay,
             board,
@@ -193,7 +215,7 @@ export default function ShareAgendaSheet({ business, onClose }) {
             sport: option?.sport,
             durationLabel: option?.kind === 'sport' ? `${option.duration} min` : ''
         });
-    }, [assets, activeTemplate, business, link, days, maxPerDay, board, weekDates, boardDay, bandDays, option]);
+    }, [assets, ownPhoto, activeTemplate, business, link, days, maxPerDay, board, weekDates, boardDay, bandDays, option]);
 
     useEffect(() => {
         if (ready) draw();
@@ -319,7 +341,11 @@ export default function ShareAgendaSheet({ business, onClose }) {
         </div>
     );
 
-    const optionLabel = option?.kind === 'rental' ? 'Duración' : option?.kind === 'sport' ? 'Cancha y duración' : 'Servicio (define la duración de los huecos)';
+    // Courts of one sport: only the turn length changes ("60 min"); several sports also name it
+    const oneSport = options.every(o => o.kind === 'sport' && o.sport === options[0]?.sport);
+    const optionLabel = option?.kind === 'rental' ? 'Duración' : option?.kind === 'sport' ? (oneSport ? 'Duración del turno' : 'Deporte y duración del turno') : 'Servicio (define la duración de los huecos)';
+    const optionText = (o) => (oneSport ? `${o.duration} min` : o.label);
+    const usesPhoto = PHOTO_TEMPLATES.includes(activeTemplate);
 
     const controls = (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
@@ -339,7 +365,7 @@ export default function ShareAgendaSheet({ business, onClose }) {
             {options.length > 1 && options.length <= 4 && (
                 <ChipGroup
                     label={optionLabel}
-                    choices={options.map(o => ({ value: o.key, label: o.label }))}
+                    choices={options.map(o => ({ value: o.key, label: optionText(o) }))}
                     value={option?.key}
                     onChange={setOptionKey}
                 />
@@ -352,7 +378,7 @@ export default function ShareAgendaSheet({ business, onClose }) {
                         value={option?.key || ''}
                         onChange={(e) => setOptionKey(e.target.value)}
                     >
-                        {options.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
+                        {options.map(o => <option key={o.key} value={o.key}>{optionText(o)}</option>)}
                     </select>
                 </label>
             )}
@@ -365,6 +391,20 @@ export default function ShareAgendaSheet({ business, onClose }) {
                 value={activeTemplate}
                 onChange={setTemplate}
             />
+            {usesPhoto && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <span style={{ fontSize: '12px', fontWeight: '700', color: 'var(--text-secondary)' }}>Foto</span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                        <button type="button" className="agenda-chip" aria-pressed={!ownPhoto} onClick={() => setOwnPhoto(null)}>
+                            Portada del negocio
+                        </button>
+                        <button type="button" className="agenda-chip" aria-pressed={Boolean(ownPhoto)} onClick={() => photoInputRef.current?.click()}>
+                            {ownPhoto ? 'Cambiar foto' : 'Elegir otra foto'}
+                        </button>
+                    </div>
+                    <input ref={photoInputRef} type="file" accept="image/*" onChange={handlePickPhoto} style={{ display: 'none' }} />
+                </div>
+            )}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '4px' }}>
                 <button type="button" className="agenda-btn" onClick={handleDownload} disabled={!ready || !hasDays || busy}>
                     <Download size={16} strokeWidth={2.4} aria-hidden="true" />
