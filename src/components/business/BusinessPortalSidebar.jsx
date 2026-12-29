@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNotification } from '../../contexts/NotificationContext';
 import usePushAlerts, { PUSH_HELP } from '../../hooks/usePushAlerts';
 import { isSportBusiness } from '../../utils/businessUtils';
+import { hasCashRegister } from './canteen/cashProfiles';
 import { BOTTOM_NAV_HEIGHT } from './BusinessPortalBottomNav';
 import PhoneMoreMenu from './portal/mobile/PhoneMoreMenu';
 import FramedImage from '../common/FramedImage';
@@ -144,7 +145,7 @@ const BusinessPortalSidebar = ({
         { id: 'calendar', icon: '📅', label: 'Calendario' },
         { id: 'list', icon: '📋', label: 'Reservas', badge: pendingCount > 0 ? pendingCount : null },
         ...(showOrders ? [{ id: 'orders', icon: '🛍️', label: 'Pedidos', badge: unseenOrdersCount > 0 ? unseenOrdersCount : null }] : []),
-        ...(isSport ? [{ id: 'caja', icon: '💰', label: 'Registro de Caja' }] : []),
+        ...(hasCashRegister(currentBusiness) ? [{ id: 'caja', icon: '💰', label: 'Registro de Caja' }] : []),
         { id: 'analytics', icon: '📊', label: 'Analytics' },
         { id: 'subscription', icon: '💳', label: 'Suscripción' },
         { id: 'customers', icon: '👥', label: 'Clientes' },

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Copy, MessageCircle, Search, Trash2, Plus, Minus } from 'lucide-react';
-import sportCanteenService, { PRODUCT_CATEGORIES, PAYMENT_METHOD_LABELS, summarizeMovements } from '../../../services/sportCanteenService';
-import { Badge, Button, Field, Modal, MoneyInput, PaymentMethodPicker, Spinner } from './CashUi';
+import { Copy, ImagePlus, MessageCircle, Search, Trash2, Plus, Minus, X } from 'lucide-react';
+import sportCanteenService, { PAYMENT_METHOD_LABELS, summarizeMovements } from '../../../services/sportCanteenService';
+import { Badge, Button, Field, Modal, MoneyInput, PaymentMethodPicker, ProductThumb, Spinner } from './CashUi';
+import { categoriesInUse, getCashProfile } from './cashProfiles';
 import { differenceLabel, differenceTone, formatDate, formatMoney, formatTime, MOVEMENT_VISUALS, toneStyle } from './cashFormat';
 
 const OPENED_BY_KEY = (businessId) => `turnitos_cash_opened_by_${businessId}`;
@@ -89,7 +90,8 @@ export function OpenRegisterForm({ businessId, onOpened, showToast, submitLabel 
 // ==========================================================
 // Venta de mostrador (POS)
 // ==========================================================
-export function CounterSaleModal({ businessId, products, onClose, onDone, showToast }) {
+export function CounterSaleModal({ business, businessId = business?.id, products, onClose, onDone, showToast }) {
+    const profile = getCashProfile(business);
     const [cart, setCart] = useState({});
     const [category, setCategory] = useState('Todos');
     const [search, setSearch] = useState('');
@@ -97,7 +99,7 @@ export function CounterSaleModal({ businessId, products, onClose, onDone, showTo
     const [saving, setSaving] = useState(false);
 
     const active = useMemo(() => products.filter(p => p.is_active), [products]);
-    const categories = useMemo(() => ['Todos', ...PRODUCT_CATEGORIES.filter(c => active.some(p => p.category === c))], [active]);
+    const categories = useMemo(() => ['Todos', ...categoriesInUse(profile, active)], [profile, active]);
     const visible = useMemo(() => {
         const q = search.trim().toLowerCase();
         const soldOut = (p) => (p.track_stock && (Number(p.current_stock) || 0) <= 0 ? 1 : 0);
@@ -230,6 +232,7 @@ export function CounterSaleModal({ businessId, products, onClose, onDone, showTo
                                     disabled={outOfStock || saving}
                                 >
                                     {qty > 0 && <span className="cc-pos-qty">{qty}</span>}
+                                    {p.image_url && <ProductThumb product={p} className="cc-pos-photo" />}
                                     <span className="cc-pos-name">{p.name}</span>
                                     <span>
                                         <span className="cc-pos-price" style={{ display: 'block' }}>{formatMoney(p.sale_price)}</span>
@@ -251,13 +254,10 @@ export function CounterSaleModal({ businessId, products, onClose, onDone, showTo
 // ==========================================================
 // Ingreso o gasto manual
 // ==========================================================
-const QUICK_CONCEPTS = {
-    manual_expense: ['Hielo', 'Limpieza', 'Proveedor', 'Retiro del dueño', 'Mantenimiento'],
-    manual_income: ['Clase', 'Torneo', 'Cuota', 'Aporte de cambio']
-};
-
-export function ManualMovementModal({ businessId, type, onClose, onDone, showToast }) {
+export function ManualMovementModal({ business, businessId = business?.id, type, onClose, onDone, showToast }) {
     const isExpense = type === 'manual_expense';
+    const profile = getCashProfile(business);
+    const quickConcepts = isExpense ? profile.expenseConcepts : profile.incomeConcepts;
     const [amount, setAmount] = useState('');
     const [description, setDescription] = useState('');
     const [method, setMethod] = useState('cash');
@@ -309,11 +309,11 @@ export function ManualMovementModal({ businessId, type, onClose, onDone, showToa
                         maxLength={120}
                         value={description}
                         onChange={(e) => setDescription(e.target.value)}
-                        placeholder={isExpense ? 'Ej. 2 bolsas de hielo' : 'Ej. Clase particular'}
+                        placeholder={isExpense ? profile.expensePlaceholder : profile.incomePlaceholder}
                     />
                 </Field>
                 <div className="cc-chips" style={{ flexWrap: 'wrap' }}>
-                    {QUICK_CONCEPTS[type].map(c => (
+                    {quickConcepts.map(c => (
                         <button key={c} type="button" className={`cc-chip${description === c ? ' is-active' : ''}`} onClick={() => setDescription(c)}>
                             {c}
                         </button>
@@ -630,11 +630,14 @@ export function MovementList({ movements, onVoid, inset = false }) {
 // ==========================================================
 // Alta / edición de artículo
 // ==========================================================
-export function ProductModal({ businessId, product, onClose, onSaved, showToast }) {
+export function ProductModal({ business, product, onClose, onSaved, showToast }) {
+    const businessId = business?.id;
+    const profile = getCashProfile(business);
     const isNew = !product?.id;
     const [form, setForm] = useState(() => ({
         name: product?.name || '',
-        category: product?.category || 'Bebidas',
+        image_url: product?.image_url || '',
+        category: product?.category || profile.defaultCategory,
         sale_price: product?.sale_price ?? '',
         cost_price: product?.cost_price ?? '',
         track_stock: product?.track_stock ?? true,
@@ -643,7 +646,26 @@ export function ProductModal({ businessId, product, onClose, onSaved, showToast 
         is_active: product?.is_active ?? true
     }));
     const [saving, setSaving] = useState(false);
+    const [uploading, setUploading] = useState(false);
     const set = (key) => (value) => setForm(prev => ({ ...prev, [key]: value }));
+    // An article already saved with a category outside the list keeps it as one more chip
+    const categoryOptions = profile.categories.includes(form.category) || !form.category
+        ? profile.categories
+        : [...profile.categories, form.category];
+
+    const handlePhoto = async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file || uploading) return;
+        setUploading(true);
+        try {
+            set('image_url')(await sportCanteenService.uploadProductImage(businessId, file));
+        } catch (err) {
+            showToast?.(err.message, 'error');
+        } finally {
+            setUploading(false);
+        }
+    };
 
     const sale = Number(form.sale_price) || 0;
     const cost = Number(form.cost_price) || 0;
@@ -651,7 +673,7 @@ export function ProductModal({ businessId, product, onClose, onSaved, showToast 
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        if (saving) return;
+        if (saving || uploading) return;
         if (!form.name.trim()) {
             showToast?.('Ingresá el nombre del artículo', 'warning');
             return;
@@ -675,18 +697,40 @@ export function ProductModal({ businessId, product, onClose, onSaved, showToast 
             footer={
                 <>
                     <Button onClick={onClose} disabled={saving}>Cancelar</Button>
-                    <Button type="submit" form="cc-product-form" variant="primary" loading={saving}>Guardar</Button>
+                    <Button type="submit" form="cc-product-form" variant="primary" loading={saving} disabled={uploading}>Guardar</Button>
                 </>
             }
         >
             <form id="cc-product-form" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                <Field label="Nombre">
-                    <input className="cc-input" type="text" maxLength={80} autoFocus={isNew} value={form.name} onChange={(e) => set('name')(e.target.value)} placeholder="Ej. Agua mineral 500 ml" />
-                </Field>
+                <div className="cc-photo-field">
+                    <label className={`cc-photo-pick${form.image_url ? ' has-photo' : ''}`} aria-label={form.image_url ? 'Cambiar foto' : 'Agregar foto'}>
+                        {uploading ? (
+                            <Spinner />
+                        ) : form.image_url ? (
+                            <img src={form.image_url} alt="" />
+                        ) : (
+                            <>
+                                <ImagePlus size={22} aria-hidden="true" />
+                                <span>Foto</span>
+                            </>
+                        )}
+                        <input type="file" accept="image/*" onChange={handlePhoto} disabled={uploading || saving} />
+                    </label>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0, flex: 1 }}>
+                        <Field label="Nombre">
+                            <input className="cc-input" type="text" maxLength={80} autoFocus={isNew} value={form.name} onChange={(e) => set('name')(e.target.value)} placeholder={profile.namePlaceholder} />
+                        </Field>
+                        {form.image_url && !uploading && (
+                            <button type="button" className="cc-photo-remove" onClick={() => set('image_url')('')}>
+                                <X size={13} aria-hidden="true" /> Quitar foto
+                            </button>
+                        )}
+                    </div>
+                </div>
                 <div className="cc-field">
                     <span className="cc-label">Categoría</span>
                     <div className="cc-chips" style={{ flexWrap: 'wrap' }}>
-                        {PRODUCT_CATEGORIES.map(c => (
+                        {categoryOptions.map(c => (
                             <button key={c} type="button" className={`cc-chip${form.category === c ? ' is-active' : ''}`} onClick={() => set('category')(c)}>
                                 {c}
                             </button>
@@ -704,7 +748,7 @@ export function ProductModal({ businessId, product, onClose, onSaved, showToast 
                 <label className="cc-switch">
                     <span>
                         <span style={{ display: 'block', fontWeight: 700, fontSize: '14px' }}>Controlar stock</span>
-                        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Apagalo para alquileres (paletas, pecheras) que no se agotan.</span>
+                        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{profile.noStockHint}</span>
                     </span>
                     <input type="checkbox" checked={form.track_stock} onChange={(e) => set('track_stock')(e.target.checked)} />
                 </label>

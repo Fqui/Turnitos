@@ -6,6 +6,7 @@ import {
 import ShareButton from '../../../common/ShareButton';
 import { buildBusinessShareUrl, copyText } from '../../../../utils/share';
 import { getBillingInfo } from '../../../../utils/billingUtils';
+import { hasCashRegister } from '../../canteen/cashProfiles';
 
 const SUPPORT_WHATSAPP = '5493805002706';
 
@@ -96,7 +97,7 @@ export default function PhoneMoreMenu({
                         onClick={() => onNavigate('orders')}
                     />
                 )}
-                {isSport && <Row icon={Wallet} title="Registro de caja" onClick={() => onNavigate('caja')} />}
+                {hasCashRegister(business) && <Row icon={Wallet} title="Registro de caja" onClick={() => onNavigate('caja')} />}
                 {isSport && <Row icon={Users} title="Clientes" onClick={() => onNavigate('customers')} />}
                 <Row icon={BarChart3} title="Estadísticas" subtitle="Turnos, ingresos y horarios más pedidos" onClick={() => onNavigate('analytics')} />
             </div>
