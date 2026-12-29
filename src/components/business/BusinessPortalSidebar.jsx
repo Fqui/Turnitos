@@ -3,10 +3,14 @@ import { useNotification } from '../../contexts/NotificationContext';
 import usePushAlerts, { PUSH_HELP } from '../../hooks/usePushAlerts';
 import { isSportBusiness } from '../../utils/businessUtils';
 import { hasCashRegister } from './canteen/cashProfiles';
-import { BOTTOM_NAV_HEIGHT } from './BusinessPortalBottomNav';
 import PhoneMoreMenu from './portal/mobile/PhoneMoreMenu';
 import FramedImage from '../common/FramedImage';
-import { CalendarCheck } from 'lucide-react';
+import { getBillingInfo } from '../../utils/billingUtils';
+import {
+    CalendarCheck, CalendarDays, ClipboardList, ShoppingBag, Wallet, Users, BarChart3, CreditCard,
+    SlidersHorizontal, Plus, Sun, Moon, Bell, BellOff, Smartphone, LogOut, ChevronLeft, ChevronRight, X
+} from 'lucide-react';
+import '../../styles/portalSidebar.css';
 
 const BusinessPortalSidebar = ({
     isVisible,
@@ -55,6 +59,14 @@ const BusinessPortalSidebar = ({
             window.removeEventListener('appinstalled', handleInstalled);
         };
     }, []);
+
+    // Tablet drawer: Escape closes it
+    useEffect(() => {
+        if (!isMobile || isPhone || !isVisible) return undefined;
+        const onKey = (e) => { if (e.key === 'Escape') onToggleSidebar(false); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [isMobile, isPhone, isVisible, onToggleSidebar]);
 
     const handleInstallPwa = async () => {
         if (deferredPrompt) {
@@ -141,523 +153,182 @@ const BusinessPortalSidebar = ({
         );
     }
 
-    const navItems = [
-        { id: 'calendar', icon: '📅', label: 'Calendario' },
-        { id: 'list', icon: '📋', label: 'Reservas', badge: pendingCount > 0 ? pendingCount : null },
-        ...(showOrders ? [{ id: 'orders', icon: '🛍️', label: 'Pedidos', badge: unseenOrdersCount > 0 ? unseenOrdersCount : null }] : []),
-        ...(hasCashRegister(currentBusiness) ? [{ id: 'caja', icon: '💰', label: 'Registro de Caja' }] : []),
-        { id: 'analytics', icon: '📊', label: 'Analytics' },
-        { id: 'subscription', icon: '💳', label: 'Suscripción' },
-        { id: 'customers', icon: '👥', label: 'Clientes' },
-        { id: 'settings', icon: '⚙️', label: 'Ajustes' }
+    const billing = getBillingInfo(
+        currentBusiness,
+        currentBusiness?.subscription || (Array.isArray(currentBusiness?.subscriptions) ? currentBusiness.subscriptions[0] : null)
+    );
+    let planText = billing.label;
+    if (billing.status === 'trial' && billing.daysToDue !== null) {
+        planText = billing.daysToDue >= 0
+            ? `Prueba · ${billing.daysToDue === 1 ? 'queda 1 día' : `quedan ${billing.daysToDue} días`}`
+            : 'Prueba terminada';
+    } else if (billing.status === 'trial_expired') {
+        planText = 'Prueba terminada';
+    }
+
+    const navGroups = [
+        {
+            title: 'Agenda',
+            items: [
+                { id: 'calendar', Icon: CalendarDays, label: 'Calendario' },
+                { id: 'list', Icon: ClipboardList, label: 'Reservas', badge: pendingCount > 0 ? pendingCount : null, badgeTone: 'warn', badgeHint: 'pendientes' },
+                ...(showOrders ? [{ id: 'orders', Icon: ShoppingBag, label: 'Pedidos', badge: unseenOrdersCount > 0 ? unseenOrdersCount : null, badgeTone: 'alert', badgeHint: 'sin ver' }] : [])
+            ]
+        },
+        {
+            title: 'Negocio',
+            items: [
+                ...(hasCashRegister(currentBusiness) ? [{ id: 'caja', Icon: Wallet, label: 'Registro de caja' }] : []),
+                { id: 'customers', Icon: Users, label: 'Clientes' },
+                { id: 'analytics', Icon: BarChart3, label: 'Estadísticas' }
+            ]
+        },
+        {
+            title: 'Cuenta',
+            items: [
+                { id: 'subscription', Icon: CreditCard, label: 'Suscripción' },
+                { id: 'settings', Icon: SlidersHorizontal, label: 'Ajustes' }
+            ]
+        }
     ];
 
-    return (
-        <div 
-            className={!isVisible ? 'no-scrollbar' : ''}
-            style={{
-                width: isMobile ? '100%' : (isVisible ? '260px' : '72px'),
-                minWidth: isMobile ? 'auto' : (isVisible ? '260px' : '72px'),
-                background: 'var(--sidebar-bg)',
-                borderRight: isMobile ? 'none' : '1px solid var(--sidebar-border)',
-                display: (isMobile && !isVisible) ? 'none' : 'flex',
-                flexDirection: 'column',
-                padding: isMobile ? '20px' : (isVisible ? '20px 16px' : '14px 6px'),
-                position: isMobile ? 'fixed' : 'sticky',
-                top: isMobile ? '60px' : 0,
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: isMobile ? 'calc(100dvh - 60px)' : '100vh',
-                zIndex: 99,
-                overflowY: isVisible ? 'auto' : 'hidden',
-                overflowX: 'hidden',
-                scrollbarWidth: isVisible ? 'thin' : 'none',
-                msOverflowStyle: 'none',
-                transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)'
-            }}
+    // Tablet: the menu is a drawer over the page; desktop: sticky column that can collapse
+    const isDrawer = isMobile;
+    const collapsed = !isDrawer && !isVisible;
+    if (isDrawer && !isVisible) return null;
+
+    const logoSrc = currentBusiness?.logo || currentBusiness?.image;
+    const tip = (label) => (collapsed ? label : undefined);
+    const badgeText = (n) => (n > 99 ? '99+' : n);
+
+    const sidebar = (
+        <aside
+            className={`psb${collapsed ? ' is-collapsed' : ''}${isDrawer ? ' is-drawer' : ''}`}
+            aria-label="Menú del panel"
+            role={isDrawer ? 'dialog' : undefined}
+            aria-modal={isDrawer ? 'true' : undefined}
         >
-            {/* Business Logo & Name (Desktop Only) */}
-            {!isMobile && (
-                <div style={{
-                    marginBottom: isVisible ? '20px' : '10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: isVisible ? 'space-between' : 'center',
-                    flexDirection: isVisible ? 'row' : 'column',
-                    gap: isVisible ? '8px' : '4px',
-                    width: '100%'
-                }}>
-                    <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: isVisible ? 'flex-start' : 'center',
-                        gap: '12px',
-                        width: isVisible ? 'auto' : '100%'
-                    }}>
-                        {currentBusiness?.logo || currentBusiness?.image ? (
-                            <FramedImage
-                                src={currentBusiness.logo || currentBusiness.image}
-                                alt="Logo"
-                                style={{
-                                    width: isVisible ? '38px' : '34px',
-                                    height: isVisible ? '38px' : '34px',
-                                    borderRadius: '10px',
-                                    border: '2px solid var(--border)',
-                                    boxShadow: 'var(--shadow-sm)',
-                                    flexShrink: 0
-                                }}
-                            />
-                        ) : (
-                            <div style={{
-                                width: isVisible ? '38px' : '34px',
-                                height: isVisible ? '38px' : '34px',
-                                borderRadius: '10px',
-                                background: 'linear-gradient(135deg, var(--primary), var(--primary-dark))',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: isVisible ? '18px' : '16px',
-                                color: '#fff',
-                                fontWeight: 'bold',
-                                boxShadow: 'var(--shadow-primary)',
-                                flexShrink: 0
-                            }}>
-                                {currentBusiness?.name ? currentBusiness.name.charAt(0).toUpperCase() : 'T'}
-                            </div>
-                        )}
-                        {isVisible && (
-                            <div style={{ overflow: 'hidden', minWidth: 0 }}>
-                                <h1 style={{
-                                    fontSize: '16px',
-                                    fontWeight: '800',
-                                    color: 'var(--text-primary)',
-                                    margin: 0,
-                                    whiteSpace: 'nowrap',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    maxWidth: '150px'
-                                }}>
-                                    {currentBusiness?.name || 'Portal'}
-                                </h1>
-                                <p style={{
-                                    color: 'var(--text-muted)',
-                                    margin: '0',
-                                    fontSize: '11px',
-                                    fontWeight: '500'
-                                }}>Panel de Control</p>
-                            </div>
-                        )}
-                    </div>
-
-                    {/* Collapse Toggle */}
-                    <button
-                        onClick={() => onToggleSidebar(!isVisible)}
-                        style={{
-                            background: 'var(--bg-main)',
-                            border: '1px solid var(--border)',
-                            color: 'var(--text-muted)',
-                            cursor: 'pointer',
-                            padding: '4px',
-                            width: '28px',
-                            height: '28px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            borderRadius: '6px',
-                            transition: 'all 0.2s',
-                            fontSize: '11px',
-                            marginTop: isVisible ? 0 : '2px',
-                            flexShrink: 0
-                        }}
-                        onMouseEnter={(e) => {
-                            e.currentTarget.style.background = 'var(--primary-bg)';
-                            e.currentTarget.style.borderColor = 'var(--primary-border)';
-                            e.currentTarget.style.color = 'var(--primary)';
-                        }}
-                        onMouseLeave={(e) => {
-                            e.currentTarget.style.background = 'var(--bg-main)';
-                            e.currentTarget.style.borderColor = 'var(--border)';
-                            e.currentTarget.style.color = 'var(--text-muted)';
-                        }}
-                        title={isVisible ? "Colapsar menú" : "Expandir menú"}
-                    >
-                        {isVisible ? '❮' : '❯'}
+            <div className="psb-head">
+                <div className="psb-logo" aria-hidden="true">
+                    {logoSrc ? (
+                        <FramedImage src={logoSrc} alt="" />
+                    ) : (
+                        <span>{currentBusiness?.name ? currentBusiness.name.charAt(0).toUpperCase() : 'T'}</span>
+                    )}
+                </div>
+                <div className="psb-biz">
+                    <b title={currentBusiness?.name}>{currentBusiness?.name || 'Portal'}</b>
+                    <button type="button" className={`psb-plan is-${billing.tone}`} onClick={() => handleNavigation('subscription')}>
+                        {planText}
                     </button>
                 </div>
-            )}
+                <button
+                    type="button"
+                    className="psb-ghost"
+                    onClick={() => onToggleSidebar(isDrawer ? false : !isVisible)}
+                    aria-label={isDrawer ? 'Cerrar menú' : (collapsed ? 'Abrir menú' : 'Achicar menú')}
+                    data-tip={tip('Abrir menú')}
+                >
+                    {isDrawer ? <X size={18} aria-hidden="true" /> : (collapsed ? <ChevronRight size={18} aria-hidden="true" /> : <ChevronLeft size={18} aria-hidden="true" />)}
+                </button>
+            </div>
 
-            {/* + New Booking Button */}
-            {onCreateBooking && (
-                <div style={{ width: '100%', display: 'flex', justifyContent: 'center', marginBottom: isVisible ? '16px' : '8px' }}>
-                    <button
-                        onClick={(e) => {
-                            if (isMobile) onToggleSidebar(false);
-                            onCreateBooking(e);
-                        }}
-                        title={!isVisible ? 'Nueva Reserva' : ''}
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '8px',
-                            padding: isVisible ? '10px 16px' : '0',
-                            width: isVisible ? '100%' : '38px',
-                            height: isVisible ? '42px' : '38px',
-                            borderRadius: 'var(--radius-md)',
-                            border: 'none',
-                            background: 'linear-gradient(135deg, var(--primary), var(--primary-dark))',
-                            color: '#FFFFFF',
-                            cursor: 'pointer',
-                            fontWeight: '700',
-                            fontSize: '13px',
-                            transition: 'all 0.2s',
-                            boxShadow: 'var(--shadow-primary)',
-                            flexShrink: 0
-                        }}
-                        onMouseEnter={(e) => {
-                            e.currentTarget.style.transform = 'translateY(-1px)';
-                            e.currentTarget.style.boxShadow = '0 6px 20px rgba(99, 102, 241, 0.35)';
-                        }}
-                        onMouseLeave={(e) => {
-                            e.currentTarget.style.transform = 'translateY(0)';
-                            e.currentTarget.style.boxShadow = 'var(--shadow-primary)';
-                        }}
-                    >
-                        <span style={{ fontSize: '18px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>＋</span>
-                        {isVisible && <span>Nueva Reserva</span>}
-                    </button>
-                </div>
-            )}
-
-            {/* Share Agenda Button: story with the free times */}
-            {onShareAgenda && (
-                <div style={{ width: '100%', display: 'flex', justifyContent: 'center', marginTop: isVisible ? '-6px' : '0', marginBottom: isVisible ? '16px' : '8px' }}>
-                    <button
-                        type="button"
-                        onClick={onShareAgenda}
-                        title={!isVisible ? 'Compartir agenda' : ''}
-                        aria-label="Compartir agenda"
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '8px',
-                            padding: isVisible ? '10px 16px' : '0',
-                            width: isVisible ? '100%' : '38px',
-                            height: isVisible ? '42px' : '38px',
-                            borderRadius: 'var(--radius-md)',
-                            border: '1px solid var(--border)',
-                            background: 'var(--bg-input)',
-                            color: 'var(--text-primary)',
-                            cursor: 'pointer',
-                            fontWeight: '700',
-                            fontSize: '13px',
-                            fontFamily: 'inherit',
-                            flexShrink: 0
-                        }}
-                    >
-                        <CalendarCheck size={17} strokeWidth={2.3} aria-hidden="true" />
-                        {isVisible && <span>Compartir agenda</span>}
-                    </button>
-                </div>
-            )}
-
-            {/* Navigation */}
-            <nav style={{ 
-                display: 'flex', 
-                flexDirection: 'column', 
-                gap: isVisible ? '6px' : '4px', 
-                flex: 1, 
-                width: '100%', 
-                alignItems: 'center' 
-            }}>
-                {navItems.map(item => {
-                    const isActive = viewMode === item.id;
-                    return (
+            {(onCreateBooking || onShareAgenda) && (
+                <div className="psb-acts">
+                    {onCreateBooking && (
                         <button
-                            key={item.id}
-                            onClick={() => handleNavigation(item.id)}
-                            title={!isVisible ? item.label : ''}
-                            aria-label={item.badge ? `${item.label} (${item.badge} pendientes)` : item.label}
-                            aria-current={isActive ? 'page' : undefined}
-                            style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: isVisible ? 'flex-start' : 'center',
-                                gap: isVisible ? '12px' : '0px',
-                                padding: isVisible ? '10px 14px' : '0px',
-                                width: isVisible ? '100%' : '38px',
-                                height: isVisible ? '42px' : '38px',
-                                borderRadius: 'var(--radius-md)',
-                                border: 'none',
-                                borderLeft: (isActive && isVisible) ? `3px solid var(--sidebar-active-border)` : 'none',
-                                background: isActive ? 'var(--sidebar-active-bg)' : 'transparent',
-                                color: isActive ? 'var(--sidebar-active-text)' : 'var(--text-secondary)',
-                                cursor: 'pointer',
-                                fontWeight: isActive ? '700' : '600',
-                                transition: 'all 0.15s ease',
-                                textAlign: 'left',
-                                position: 'relative',
-                                fontSize: '14px',
-                                flexShrink: 0
+                            type="button"
+                            className="psb-cta"
+                            onClick={(e) => {
+                                if (isDrawer) onToggleSidebar(false);
+                                onCreateBooking(e);
                             }}
-                            onMouseEnter={(e) => {
-                                if (!isActive) {
-                                    e.currentTarget.style.background = 'var(--sidebar-hover-bg)';
-                                    e.currentTarget.style.color = 'var(--text-primary)';
-                                }
-                            }}
-                            onMouseLeave={(e) => {
-                                if (!isActive) {
-                                    e.currentTarget.style.background = 'transparent';
-                                    e.currentTarget.style.color = 'var(--text-secondary)';
-                                }
-                            }}
+                            aria-label="Nueva reserva"
+                            data-tip={tip('Nueva reserva')}
                         >
-                            <span style={{
-                                fontSize: '18px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                flexShrink: 0
-                            }}>
-                                {item.icon}
-                            </span>
-
-                            {isVisible && (
-                                <span style={{
-                                    whiteSpace: 'nowrap',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    flex: 1
-                                }}>
-                                    {item.label}
-                                </span>
-                            )}
-
-                            {/* Badge */}
-                            {item.badge && (
-                                isVisible ? (
-                                    <span style={{
-                                        background: 'var(--status-pending-bg, #FEF3C7)',
-                                        color: 'var(--status-pending, #D97706)',
-                                        padding: '2px 7px',
-                                        borderRadius: '10px',
-                                        fontSize: '11px',
-                                        fontWeight: '800',
-                                        marginLeft: 'auto'
-                                    }}>
-                                        {item.badge}
-                                    </span>
-                                ) : (
-                                    <span style={{
-                                        position: 'absolute',
-                                        top: '2px',
-                                        right: '2px',
-                                        background: 'var(--status-pending, #D97706)',
-                                        color: '#FFFFFF',
-                                        minWidth: '16px',
-                                        height: '16px',
-                                        borderRadius: '8px',
-                                        padding: '0 4px',
-                                        fontSize: '10px',
-                                        fontWeight: '800',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
-                                        pointerEvents: 'none'
-                                    }}>
-                                        {item.badge}
-                                    </span>
-                                )
-                            )}
-                        </button>
-                    );
-                })}
-            </nav>
-
-            {/* Grouped Bottom Actions */}
-            <div style={{
-                marginTop: 'auto',
-                paddingTop: isVisible ? '12px' : '8px',
-                borderTop: '1px solid var(--border-light)',
-                display: 'flex',
-                flexDirection: 'column',
-                width: '100%',
-                alignItems: 'center',
-                // En celular la barra de secciones queda encima: el final del menú no se tapa
-                paddingBottom: isMobile ? `calc(${BOTTOM_NAV_HEIGHT + 20}px + env(safe-area-inset-bottom, 0px))` : 0
-            }}>
-                <div style={{
-                    background: 'var(--bg-main)',
-                    border: '1px solid var(--border)',
-                    borderRadius: isVisible ? '14px' : '10px',
-                    padding: isVisible ? '6px' : '3px',
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(2, 1fr)',
-                    gap: isVisible ? '6px' : '3px',
-                    width: '100%',
-                    boxSizing: 'border-box'
-                }}>
-                    {/* Theme Toggle Button */}
-                    <button
-                        onClick={toggleTheme}
-                        title={theme === 'dark' ? 'Cambiar a Modo Claro' : 'Cambiar a Modo Oscuro'}
-                        style={{
-                            height: isVisible ? '36px' : '28px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: isVisible ? '6px' : '0px',
-                            padding: isVisible ? '0 8px' : '0',
-                            borderRadius: isVisible ? '8px' : '6px',
-                            border: '1px solid var(--border)',
-                            background: 'var(--bg-card)',
-                            color: 'var(--text-secondary)',
-                            cursor: 'pointer',
-                            fontSize: '12px',
-                            fontWeight: '600',
-                            transition: 'all 0.2s',
-                            minWidth: 0
-                        }}
-                        onMouseEnter={(e) => {
-                            e.currentTarget.style.borderColor = 'var(--primary-paddle)';
-                            e.currentTarget.style.color = 'var(--text-primary)';
-                        }}
-                        onMouseLeave={(e) => {
-                            e.currentTarget.style.borderColor = 'var(--border)';
-                            e.currentTarget.style.color = 'var(--text-secondary)';
-                        }}
-                    >
-                        <span style={{ fontSize: isVisible ? '15px' : '13px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            {theme === 'dark' ? '🌙' : '☀️'}
-                        </span>
-                        {isVisible && (
-                            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                {theme === 'dark' ? 'Modo Oscuro' : 'Modo Claro'}
-                            </span>
-                        )}
-                    </button>
-
-                    {/* Notification Button */}
-                    <button
-                        onClick={handleToggleNotifications}
-                        title={notifGranted ? 'Avisos de reservas activos' : 'Activar avisos de reservas'}
-                        style={{
-                            height: isVisible ? '36px' : '28px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: isVisible ? '6px' : '0px',
-                            padding: isVisible ? '0 8px' : '0',
-                            borderRadius: isVisible ? '8px' : '6px',
-                            border: notifGranted ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid var(--border)',
-                            background: notifGranted ? 'rgba(16, 185, 129, 0.1)' : 'var(--bg-card)',
-                            color: notifGranted ? 'var(--primary-paddle)' : 'var(--text-secondary)',
-                            cursor: 'pointer',
-                            fontSize: '12px',
-                            fontWeight: '600',
-                            transition: 'all 0.2s',
-                            minWidth: 0
-                        }}
-                        onMouseEnter={(e) => {
-                            e.currentTarget.style.borderColor = 'var(--primary-paddle)';
-                        }}
-                        onMouseLeave={(e) => {
-                            e.currentTarget.style.borderColor = notifGranted ? 'rgba(16, 185, 129, 0.35)' : 'var(--border)';
-                        }}
-                    >
-                        <span style={{ fontSize: isVisible ? '15px' : '13px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            {notifGranted ? '🔔' : '🔕'}
-                        </span>
-                        {isVisible && (
-                            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                {notifGranted ? 'Alertas' : 'Alertas'}
-                            </span>
-                        )}
-                    </button>
-
-                    {/* Install PWA Button */}
-                    {!isPwaInstalled && (
-                        <button
-                            onClick={handleInstallPwa}
-                            title="Instalar App en este Dispositivo"
-                            style={{
-                                height: isVisible ? '36px' : '28px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                gap: isVisible ? '6px' : '0px',
-                                padding: isVisible ? '0 8px' : '0',
-                                borderRadius: isVisible ? '8px' : '6px',
-                                border: '1px solid rgba(16, 185, 129, 0.3)',
-                                background: 'rgba(16, 185, 129, 0.08)',
-                                color: 'var(--primary-paddle)',
-                                cursor: 'pointer',
-                                fontSize: '12px',
-                                fontWeight: '700',
-                                transition: 'all 0.2s',
-                                minWidth: 0
-                            }}
-                            onMouseEnter={(e) => {
-                                e.currentTarget.style.background = 'rgba(16, 185, 129, 0.16)';
-                            }}
-                            onMouseLeave={(e) => {
-                                e.currentTarget.style.background = 'rgba(16, 185, 129, 0.08)';
-                            }}
-                        >
-                            <span style={{ fontSize: isVisible ? '15px' : '13px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>📲</span>
-                            {isVisible && (
-                                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                    Instalar
-                                </span>
-                            )}
+                            <Plus size={18} strokeWidth={2.6} aria-hidden="true" />
+                            <span>Nueva reserva</span>
                         </button>
                     )}
+                    {onShareAgenda && (
+                        <button
+                            type="button"
+                            className="psb-sq"
+                            onClick={onShareAgenda}
+                            aria-label="Compartir agenda"
+                            data-tip="Compartir agenda"
+                        >
+                            <CalendarCheck size={18} strokeWidth={2.2} aria-hidden="true" />
+                        </button>
+                    )}
+                </div>
+            )}
 
-                    {/* Logout Button */}
-                    <button
-                        onClick={onLogout}
-                        title="Cerrar Sesión"
-                        style={{
-                            height: isVisible ? '36px' : '28px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: isVisible ? '6px' : '0px',
-                            padding: isVisible ? '0 8px' : '0',
-                            borderRadius: isVisible ? '8px' : '6px',
-                            border: '1px solid rgba(239, 68, 68, 0.18)',
-                            background: 'rgba(239, 68, 68, 0.05)',
-                            color: '#EF4444',
-                            cursor: 'pointer',
-                            fontSize: '12px',
-                            fontWeight: '600',
-                            transition: 'all 0.2s',
-                            minWidth: 0,
-                            gridColumn: isPwaInstalled ? 'span 2' : 'auto'
-                        }}
-                        onMouseEnter={(e) => {
-                            e.currentTarget.style.background = 'rgba(239, 68, 68, 0.12)';
-                            e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.35)';
-                        }}
-                        onMouseLeave={(e) => {
-                            e.currentTarget.style.background = 'rgba(239, 68, 68, 0.05)';
-                            e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.18)';
-                        }}
-                    >
-                        <span style={{ fontSize: isVisible ? '15px' : '13px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>🚪</span>
-                        {isVisible && (
-                            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                {isPwaInstalled ? 'Cerrar Sesión' : 'Salir'}
-                            </span>
-                        )}
+            <nav className="psb-nav" aria-label="Secciones">
+                {navGroups.filter(g => g.items.length > 0).map((group, gi) => (
+                    <div key={group.title} className="psb-group">
+                        {gi > 0 && <div className="psb-sep" aria-hidden="true" />}
+                        <div className="psb-group-t">{group.title}</div>
+                        {group.items.map(({ id, Icon, label, badge, badgeTone, badgeHint }) => {
+                            const isActive = viewMode === id;
+                            return (
+                                <button
+                                    key={id}
+                                    type="button"
+                                    className={`psb-it${isActive ? ' is-active' : ''}`}
+                                    onClick={() => handleNavigation(id)}
+                                    aria-label={badge ? `${label} (${badge} ${badgeHint})` : label}
+                                    aria-current={isActive ? 'page' : undefined}
+                                    data-tip={tip(label)}
+                                >
+                                    <span className="psb-it-ic"><Icon size={18} strokeWidth={2} aria-hidden="true" /></span>
+                                    <span className="psb-it-lb">{label}</span>
+                                    {badge && <span className={`psb-badge is-${badgeTone}`} aria-hidden="true">{badgeText(badge)}</span>}
+                                </button>
+                            );
+                        })}
+                    </div>
+                ))}
+            </nav>
+
+            <div className="psb-foot">
+                <div className="psb-theme" role="group" aria-label="Tema">
+                    <button type="button" aria-pressed={theme !== 'dark'} aria-label="Modo claro" data-tip="Modo claro" onClick={() => theme === 'dark' && toggleTheme()}>
+                        <Sun size={16} aria-hidden="true" />
+                    </button>
+                    <button type="button" aria-pressed={theme === 'dark'} aria-label="Modo oscuro" data-tip="Modo oscuro" onClick={() => theme !== 'dark' && toggleTheme()}>
+                        <Moon size={16} aria-hidden="true" />
                     </button>
                 </div>
+                <span className="psb-spacer" />
+                <button
+                    type="button"
+                    className="psb-ib is-keep"
+                    onClick={handleToggleNotifications}
+                    aria-label={notifGranted ? 'Avisos de reservas activos' : 'Activar avisos de reservas'}
+                    data-tip={notifGranted ? 'Avisos activos' : 'Activar avisos'}
+                >
+                    {notifGranted ? <Bell size={18} aria-hidden="true" /> : <BellOff size={18} aria-hidden="true" />}
+                    {notifGranted && <span className="psb-dot" aria-hidden="true" />}
+                </button>
+                {!isPwaInstalled && (
+                    <button type="button" className="psb-ib" onClick={handleInstallPwa} aria-label="Instalar la app" data-tip="Instalar la app">
+                        <Smartphone size={18} aria-hidden="true" />
+                    </button>
+                )}
+                <button type="button" className="psb-ib is-out is-keep" onClick={onLogout} aria-label="Cerrar sesión" data-tip="Cerrar sesión">
+                    <LogOut size={18} aria-hidden="true" />
+                </button>
             </div>
-        </div>
+        </aside>
+    );
+
+    if (!isDrawer) return sidebar;
+    return (
+        <>
+            <div className="psb-scrim" onClick={() => onToggleSidebar(false)} aria-hidden="true" />
+            {sidebar}
+        </>
     );
 };
 

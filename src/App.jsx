@@ -39,6 +39,7 @@ const ControlesPreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/Co
 const ProductosPreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/ProductosPreview')) : null;
 const EncuadrePreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/EncuadrePreview')) : null;
 const AgendaPreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/AgendaPreview')) : null;
+const PanelPreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/PanelPreview')) : null;
 const DemoInstagramPreview = import.meta.env.DEV ? lazy(() => import('./components/seller/SellerDemoInstagram')) : null;
 const BusinessProfile = lazyWithRetry(() => import('./pages/BusinessProfile'));
 const VenueProfile = lazyWithRetry(() => import('./pages/VenueProfile'));
@@ -355,6 +356,7 @@ function AppContent() {
                 {import.meta.env.DEV && <Route path="/dev/productos" element={<Suspense fallback={<LoadingFallback />}><ProductosPreview /></Suspense>} />}
                 {import.meta.env.DEV && <Route path="/dev/encuadre" element={<Suspense fallback={<LoadingFallback />}><EncuadrePreview /></Suspense>} />}
                 {import.meta.env.DEV && <Route path="/dev/agenda" element={<Suspense fallback={<LoadingFallback />}><AgendaPreview /></Suspense>} />}
+                {import.meta.env.DEV && <Route path="/dev/panel" element={<Suspense fallback={<LoadingFallback />}><PanelPreview /></Suspense>} />}
                 {import.meta.env.DEV && <Route path="/admin/dev/demo-instagram" element={<Suspense fallback={<LoadingFallback />}><DemoInstagramPreview /></Suspense>} />}
                 {/* /:businessSlug now goes directly to the reservation / booking page */}
                 {/* One route for both URLs so moving between them keeps the page mounted */}
