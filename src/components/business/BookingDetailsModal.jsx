@@ -9,6 +9,7 @@ import RentalPaymentsCard from './RentalPaymentsCard';
 import HomeVisitCard from './HomeVisitCard';
 import BookingCashCharge from './canteen/BookingCashCharge';
 import { useBookingCash } from './canteen/useBookingCash';
+import { hasCashRegister } from './canteen/cashProfiles';
 import BookingSheetPhone from './portal/mobile/BookingSheetPhone';
 import { bookingDeposit, businessRequiresDeposit } from './portal/mobile/bookingMobileUtils';
 import { buildWhatsAppUrl } from '../../utils/whatsapp';
@@ -75,13 +76,15 @@ const BookingDetailsModalContent = ({
     // Capacity limit
     const maxCapacity = Number(biz?.capacity_limit || biz?.capacity || 100);
 
-    // Court businesses charge into the cash register; its articles can be added as extras
+    // Court businesses always charge into the cash register; other kinds (except rentals) only once they
+    // opened a register, so it doesn't get in the way of whoever doesn't use it. Its articles can be added as extras
     const isSport = !isRental && isSportBusiness(biz);
-    const bookingCash = useBookingCash({ businessId: biz?.id, bookingId: booking.id, enabled: isSport });
+    const bookingCash = useBookingCash({ businessId: biz?.id, bookingId: booking.id, enabled: !isRental && hasCashRegister(biz) });
+    const usesCash = isSport || Boolean(bookingCash.register) || bookingCash.movements.length > 0;
 
     // Business Catalog Additionals (ONLY additional services / extras, exclude amenities)
     const catalogAdditionals = useMemo(() => {
-        const canteenItems = bookingCash.products.map(p => ({
+        const canteenItems = (usesCash ? bookingCash.products : []).map(p => ({
             id: p.id,
             product_id: p.id,
             name: p.name,
@@ -125,7 +128,7 @@ const BookingDetailsModalContent = ({
         });
 
         return unique;
-    }, [biz, bookingCash.products]);
+    }, [biz, bookingCash.products, usesCash]);
 
     // Parse initial services from booking with full quantity and icon support
     const parseBookingServices = (b) => {
@@ -717,7 +720,7 @@ const BookingDetailsModalContent = ({
 
     const isBlockedBooking = booking.status === 'blocked' || booking.is_blocked;
     if (isPhone && !isRental && !isBlockedBooking && !isEditing && !showFullDetails) {
-        const chargeDepositInCash = isSport && bookingCash.canCharge && !bookingCash.error;
+        const chargeDepositInCash = usesCash && bookingCash.canCharge && !bookingCash.error;
         // activeDeposit is only a suggestion: without a deposit rule the booking goes straight to confirming
         const hasDeposit = bookingDeposit(booking) > 0 || businessRequiresDeposit(biz);
         const openWhatsappMenu = () => {
@@ -2700,7 +2703,7 @@ const BookingDetailsModalContent = ({
                                     <label style={{ fontSize: '11px', color: 'var(--text-secondary)', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.3px' }}>
                                         ✨ Adicionales ({editableServices.length}):
                                     </label>
-                                    {isSport && !isEditing && bookingCash.products.length > 0 && (
+                                    {usesCash && !isEditing && bookingCash.products.length > 0 && (
                                         <button
                                             type="button"
                                             onClick={() => setIsEditing(true)}
@@ -2712,7 +2715,7 @@ const BookingDetailsModalContent = ({
                                 </div>
 
                                 {/* Courts: add cash register articles (stock is discounted when the booking is charged) */}
-                                {isSport && isEditing && catalogAdditionals.length > 0 && (
+                                {usesCash && isEditing && catalogAdditionals.length > 0 && (
                                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', paddingBottom: '6px', borderBottom: '1px dashed var(--border)' }}>
                                         {catalogAdditionals.map(catItem => (
                                             <button
@@ -2756,7 +2759,7 @@ const BookingDetailsModalContent = ({
                                                 <span style={{ fontWeight: '600', color: 'var(--text-primary)', minWidth: 0 }}>
                                                     ✓ {Number(serviceItem.quantity) > 1 ? `${serviceItem.quantity}x ` : ''}{serviceItem.name}
                                                 </span>
-                                                {isSport && isEditing ? (
+                                                {usesCash && isEditing ? (
                                                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
                                                         <button type="button" onClick={() => handleQuantityChange(idx, -1)} aria-label={`Quitar ${serviceItem.name}`} style={{ width: '28px', height: '28px', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg-main)', color: 'var(--text-primary)', fontWeight: '800', cursor: 'pointer' }}>−</button>
                                                         <button type="button" onClick={() => handleQuantityChange(idx, 1)} aria-label={`Sumar ${serviceItem.name}`} style={{ width: '28px', height: '28px', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg-main)', color: 'var(--text-primary)', fontWeight: '800', cursor: 'pointer' }}>+</button>
@@ -2919,7 +2922,7 @@ const BookingDetailsModalContent = ({
                                     </div>
                                     <div style={{ textAlign: 'right' }}>
                                         <span style={{ color: 'var(--text-secondary)', fontSize: '11px', display: 'block', marginBottom: '2px' }}>Saldo a Cobrar:</span>
-                                        {isSport && bookingCash.canCharge ? (
+                                        {usesCash && bookingCash.canCharge ? (
                                             <span style={{ fontWeight: '700', color: sportPending > 0 ? '#E11D48' : 'var(--primary-paddle)' }}>
                                                 {sportPending > 0 ? `$${sportPending.toLocaleString('es-AR')}` : '$0 (Pagado)'}
                                             </span>
@@ -2932,7 +2935,7 @@ const BookingDetailsModalContent = ({
                                 </div>
                             </div>
 
-                            {isSport && bookingCash.canCharge && booking.status !== 'cancelled' && (
+                            {usesCash && bookingCash.canCharge && booking.status !== 'cancelled' && (
                                 <BookingCashCharge
                                     businessId={biz.id}
                                     bookingId={booking.id}
@@ -3008,7 +3011,7 @@ const BookingDetailsModalContent = ({
                                         onClick={() => {
                                             if (booking.status !== 'pending') return;
                                             // Courts with a cash register: the deposit is charged in the register first
-                                            if (isSport && bookingCash.canCharge && !bookingCash.error) {
+                                            if (usesCash && bookingCash.canCharge && !bookingCash.error) {
                                                 setDepositMode(true);
                                                 document.getElementById('booking-cash-charge')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                                             } else {

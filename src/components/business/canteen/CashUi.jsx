@@ -140,3 +140,16 @@ export function EmptyState({ title, text, children, center = false }) {
 export function Badge({ tone, children, style }) {
     return <span className={`cc-badge${tone ? ` cc-badge--${tone}` : ''}`} style={style}>{children}</span>;
 }
+
+/** Square article photo; without one, the first letter on a soft tile so the list keeps its rhythm. */
+export function ProductThumb({ product, className = '' }) {
+    const [failed, setFailed] = React.useState(false);
+    const initial = String(product?.name || '?').trim().charAt(0).toUpperCase() || '?';
+    return (
+        <span className={`cc-thumb ${className}`.trim()} aria-hidden="true">
+            {product?.image_url && !failed
+                ? <img src={product.image_url} alt="" loading="lazy" onError={() => setFailed(true)} />
+                : <span>{initial}</span>}
+        </span>
+    );
+}

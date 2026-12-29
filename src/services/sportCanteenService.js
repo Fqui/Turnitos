@@ -1,12 +1,13 @@
 import { supabase } from './supabaseClient';
 
 /**
- * Registro de Caja Diaria y Artículos y Stock (negocios de canchas).
+ * Registro de Caja Diaria y Artículos y Stock (todos los rubros menos alquileres).
  * Todo vive en sport_canteen_products / sport_cash_registers / sport_cash_movements,
  * protegidas por RLS (can_manage_business). Lo que toca caja + stock va por RPC.
  * Cada función lanza un Error con un mensaje en español listo para mostrar en un toast.
  */
 
+// Default (sports) categories; each business kind has its own list in canteen/cashProfiles.js
 export const PRODUCT_CATEGORIES = ['Bebidas', 'Snacks', 'Equipamiento', 'Alquileres', 'Otro'];
 
 export const MOVEMENT_TYPE_LABELS = {
@@ -21,18 +22,6 @@ export const PAYMENT_METHOD_LABELS = {
     transfer: 'Transferencia'
 };
 
-// Editable template for "Cargar artículos sugeridos": stock starts at 0 so nothing looks real until the owner loads it
-const SUGGESTED_PRODUCTS = [
-    { name: 'Agua mineral 500 ml', category: 'Bebidas', sale_price: 1500, cost_price: 800, track_stock: true, min_stock_alert: 6 },
-    { name: 'Bebida isotónica 500 ml', category: 'Bebidas', sale_price: 2500, cost_price: 1600, track_stock: true, min_stock_alert: 6 },
-    { name: 'Gaseosa lata 354 ml', category: 'Bebidas', sale_price: 2000, cost_price: 1100, track_stock: true, min_stock_alert: 6 },
-    { name: 'Cerveza lata 473 ml', category: 'Bebidas', sale_price: 2800, cost_price: 1700, track_stock: true, min_stock_alert: 6 },
-    { name: 'Barra de cereal', category: 'Snacks', sale_price: 1200, cost_price: 600, track_stock: true, min_stock_alert: 4 },
-    { name: 'Tubo de pelotas de pádel (x3)', category: 'Equipamiento', sale_price: 12000, cost_price: 8500, track_stock: true, min_stock_alert: 2 },
-    { name: 'Cubre grip', category: 'Equipamiento', sale_price: 3000, cost_price: 1500, track_stock: true, min_stock_alert: 4 },
-    { name: 'Alquiler de paleta', category: 'Alquileres', sale_price: 4000, cost_price: 0, track_stock: false, min_stock_alert: 0 },
-    { name: 'Alquiler de pechera', category: 'Alquileres', sale_price: 1000, cost_price: 0, track_stock: false, min_stock_alert: 0 }
-];
 
 const toError = (error, fallback) => {
     if (!error) return new Error(fallback);
@@ -139,7 +128,8 @@ export const sportCanteenService = {
 
         const payload = {
             name,
-            category: PRODUCT_CATEGORIES.includes(product.category) ? product.category : 'Otro',
+            category: String(product.category || '').trim().slice(0, 40) || 'Otro',
+            image_url: product.image_url || null,
             sale_price: Math.max(0, Number(product.sale_price) || 0),
             cost_price: Math.max(0, Number(product.cost_price) || 0),
             track_stock: trackStock,
@@ -173,8 +163,10 @@ export const sportCanteenService = {
         return data;
     },
 
-    async seedSuggestedProducts(businessId) {
-        const rows = SUGGESTED_PRODUCTS.map(p => ({
+    // suggested: the business kind's template (see cashProfiles); stock starts at 0 so nothing looks real until the owner loads it
+    async seedSuggestedProducts(businessId, suggested = []) {
+        if (!suggested.length) return [];
+        const rows = suggested.map(p => ({
             ...p,
             business_id: String(businessId),
             current_stock: 0,
@@ -186,6 +178,26 @@ export const sportCanteenService = {
             .select();
         if (error) throw toError(error, 'No se pudieron cargar los artículos sugeridos');
         return data || [];
+    },
+
+    // Article photo: square, light, in the public business-images bucket
+    async uploadProductImage(businessId, file) {
+        if (!file?.type?.startsWith('image/')) throw new Error('Elegí una imagen (JPG, PNG o WebP)');
+        if (file.size > 8 * 1024 * 1024) throw new Error('La imagen tiene que pesar menos de 8 MB');
+        let upload = file;
+        try {
+            const { resizeImage } = await import('../utils/imageUtils');
+            upload = await resizeImage(file, 'logo'); // 512x512 square JPEG
+        } catch {
+            upload = file;
+        }
+        const ext = upload.type === 'image/webp' ? 'webp' : upload.type === 'image/png' ? 'png' : 'jpg';
+        const path = `cash-products/${String(businessId)}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const { error } = await supabase.storage
+            .from('business-images')
+            .upload(path, upload, { cacheControl: '31536000', upsert: false, contentType: upload.type });
+        if (error) throw toError(error, 'No se pudo subir la foto');
+        return supabase.storage.from('business-images').getPublicUrl(path).data.publicUrl;
     },
 
     async adjustStock(productId, delta) {

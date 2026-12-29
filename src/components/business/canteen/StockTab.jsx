@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Search } from 'lucide-react';
-import sportCanteenService, { PRODUCT_CATEGORIES } from '../../../services/sportCanteenService';
-import { Button, EmptyState } from './CashUi';
+import { Archive, Minus, PackagePlus, Pencil, Plus, RotateCcw, Search } from 'lucide-react';
+import sportCanteenService from '../../../services/sportCanteenService';
+import { Button, EmptyState, ProductThumb } from './CashUi';
+import { categoriesInUse, getCashProfile } from './cashProfiles';
 import { ProductModal, RestockModal } from './CashModals';
 import { formatMoney, stockStatus } from './cashFormat';
 
@@ -13,19 +14,25 @@ export default function StockTab({ business, products, onProductsChange, showToa
     const [restocking, setRestocking] = useState(null);
     const [busyId, setBusyId] = useState(null);
     const [seeding, setSeeding] = useState(false);
+    const [onlyRestock, setOnlyRestock] = useState(false);
 
+    const profile = getCashProfile(business);
     const activeCount = products.filter(p => p.is_active).length;
     const inactiveCount = products.length - activeCount;
-    const categories = useMemo(() => ['Todos', ...PRODUCT_CATEGORIES.filter(c => products.some(p => p.category === c))], [products]);
+    const categories = useMemo(() => ['Todos', ...categoriesInUse(profile, products)], [profile, products]);
+    const needsRestock = (p) => p.is_active && ['red', 'amber'].includes(stockStatus(p).tone);
+    const outCount = products.filter(p => needsRestock(p) && stockStatus(p).tone === 'red').length;
+    const lowCount = products.filter(p => needsRestock(p) && stockStatus(p).tone === 'amber').length;
 
     const visible = useMemo(() => {
         const q = search.trim().toLowerCase();
         return products.filter(p =>
             (showInactive ? !p.is_active : p.is_active) &&
+            (!onlyRestock || needsRestock(p)) &&
             (category === 'Todos' || p.category === category) &&
             (!q || p.name.toLowerCase().includes(q))
         );
-    }, [products, search, category, showInactive]);
+    }, [products, search, category, showInactive, onlyRestock]);
 
     const upsert = (saved) => {
         onProductsChange(prev => {
@@ -38,7 +45,7 @@ export default function StockTab({ business, products, onProductsChange, showToa
         if (seeding) return;
         setSeeding(true);
         try {
-            const rows = await sportCanteenService.seedSuggestedProducts(business.id);
+            const rows = await sportCanteenService.seedSuggestedProducts(business.id, profile.suggested);
             onProductsChange(prev => [...prev, ...rows]);
             showToast?.(`Cargamos ${rows.length} artículos con stock 0. Ajustá precios y reponé lo que tengas.`, 'success');
         } catch (err) {
@@ -97,7 +104,7 @@ export default function StockTab({ business, products, onProductsChange, showToa
         <>
             {editing && (
                 <ProductModal
-                    businessId={business.id}
+                    business={business}
                     product={editing}
                     onClose={() => setEditing(null)}
                     onSaved={(saved) => { upsert(saved); setEditing(null); }}
@@ -120,10 +127,10 @@ export default function StockTab({ business, products, onProductsChange, showToa
             <div className="cc-card" style={{ maxWidth: '560px', padding: 0 }}>
                 <EmptyState
                     title="Todavía no cargaste artículos"
-                    text="Bebidas, pelotas, grips o alquiler de paletas: lo que vendas en el mostrador o sumes a un turno. Podés empezar con una lista sugerida (con stock en 0) y editarla."
+                    text={profile.emptyText}
                 >
-                    <Button variant="primary" loading={seeding} onClick={handleSeed}>Cargar lista sugerida</Button>
-                    <Button icon={Plus} onClick={() => setEditing({})} disabled={seeding}>Nuevo artículo</Button>
+                    {profile.suggested.length > 0 && <Button variant="primary" loading={seeding} onClick={handleSeed}>Cargar lista sugerida</Button>}
+                    <Button variant={profile.suggested.length > 0 ? 'default' : 'primary'} icon={Plus} onClick={() => setEditing({})} disabled={seeding}>Nuevo artículo</Button>
                 </EmptyState>
                 {modals}
             </div>
@@ -140,6 +147,16 @@ export default function StockTab({ business, products, onProductsChange, showToa
                 <Button variant="primary" icon={Plus} onClick={() => setEditing({})}>Nuevo artículo</Button>
             </div>
 
+            {(outCount > 0 || lowCount > 0) && !showInactive && (
+                <button type="button" className={`cc-restock-banner${onlyRestock ? ' is-active' : ''}`} onClick={() => setOnlyRestock(v => !v)}>
+                    <PackagePlus size={18} aria-hidden="true" />
+                    <span>
+                        {[outCount > 0 && `${outCount} sin stock`, lowCount > 0 && `${lowCount} con stock bajo`].filter(Boolean).join(' · ')}
+                    </span>
+                    <span className="cc-restock-banner-cta">{onlyRestock ? 'Ver todos' : 'Ver para reponer'}</span>
+                </button>
+            )}
+
             <div className="cc-card cc-card--flush">
                 <div className="cc-section-head">
                     <div className="cc-chips">
@@ -150,7 +167,7 @@ export default function StockTab({ business, products, onProductsChange, showToa
                         ))}
                     </div>
                     {inactiveCount > 0 && (
-                        <Button variant="link" onClick={() => setShowInactive(v => !v)}>
+                        <Button variant="link" onClick={() => { setShowInactive(v => !v); setOnlyRestock(false); }}>
                             {showInactive ? `Ver activos (${activeCount})` : `Dados de baja (${inactiveCount})`}
                         </Button>
                     )}
@@ -159,53 +176,65 @@ export default function StockTab({ business, products, onProductsChange, showToa
                 {visible.length === 0 ? (
                     <div className="cc-muted" style={{ padding: '28px 20px', fontSize: '14px' }}>No hay artículos que coincidan.</div>
                 ) : (
-                    <div className="cc-ledger cc-ledger--products">
-                        <div className="cc-ledger-head" aria-hidden="true">
-                            <span>Artículo</span>
-                            <span className="cc-cell-right">Precio</span>
-                            <span className="cc-cell-right">Stock</span>
-                            <span />
-                        </div>
+                    <ul className="cc-items">
                         {visible.map(p => {
                             const status = stockStatus(p);
                             const busy = busyId === p.id;
-                            const stockClass = status.tone === 'red' ? 'cc-neg' : status.tone === 'amber' ? 'cc-warn' : 'cc-stock-ok';
+                            const tone = status.tone === 'red' ? 'is-out' : status.tone === 'amber' ? 'is-low' : '';
                             return (
-                                <div key={p.id} className="cc-ledger-row" style={p.is_active ? undefined : { opacity: 0.6 }}>
-                                    <div className="cc-cell-main">
-                                        <div className="cc-cell-title">{p.name}</div>
-                                        <div className="cc-cell-sub">{p.category}</div>
-                                    </div>
-                                    <span className="cc-cell-amount cc-cell-price">{formatMoney(p.sale_price)}</span>
-                                    <div className="cc-cell-right cc-cell-stock">
-                                        {p.track_stock ? (
-                                            <>
-                                                <span className={`cc-amount ${stockClass}`} style={{ fontWeight: 700 }}>{p.current_stock} u.</span>
-                                                {(status.tone === 'red' || status.tone === 'amber') && <span className={stockClass} style={{ fontSize: '12px', marginLeft: '6px' }}>{status.tone === 'red' ? 'sin stock' : 'bajo'}</span>}
-                                            </>
+                                <li key={p.id} className={`cc-item${p.is_active ? '' : ' is-inactive'}`}>
+                                    <button type="button" className="cc-item-main" onClick={() => setEditing(p)} aria-label={`Editar ${p.name}`}>
+                                        <ProductThumb product={p} />
+                                        <span className="cc-item-text">
+                                            <span className="cc-item-name">{p.name}</span>
+                                            <span className="cc-item-cat">{p.category}</span>
+                                        </span>
+                                    </button>
+
+                                    <span className="cc-item-price">{formatMoney(p.sale_price)}</span>
+
+                                    <div className="cc-item-stock">
+                                        {!p.track_stock ? (
+                                            <span className="cc-item-nostock">No lleva stock</span>
+                                        ) : p.is_active ? (
+                                            <div className={`cc-qty ${tone}`}>
+                                                <button type="button" onClick={() => handleQuickAdjust(p, -1)} disabled={busy || p.current_stock <= 0} aria-label={`Restar 1 a ${p.name}`}>
+                                                    <Minus size={14} strokeWidth={2.5} />
+                                                </button>
+                                                <span className="cc-qty-value" title={status.label}>
+                                                    {p.current_stock}
+                                                    <small>{status.tone === 'red' ? 'sin stock' : status.tone === 'amber' ? 'bajo' : 'u.'}</small>
+                                                </span>
+                                                <button type="button" onClick={() => handleQuickAdjust(p, 1)} disabled={busy} aria-label={`Sumar 1 a ${p.name}`}>
+                                                    <Plus size={14} strokeWidth={2.5} />
+                                                </button>
+                                            </div>
                                         ) : (
-                                            <span className="cc-muted" style={{ fontSize: '13px' }}>No lleva stock</span>
+                                            <span className="cc-item-nostock">{p.current_stock} u.</span>
                                         )}
                                     </div>
-                                    <div className="cc-cell-action" style={{ gap: '4px', alignItems: 'center' }}>
-                                        {p.is_active && p.track_stock && (
-                                            <>
-                                                <Button size="sm" className="cc-btn--icon" onClick={() => handleQuickAdjust(p, -1)} disabled={busy || p.current_stock <= 0} aria-label={`Restar 1 a ${p.name}`}>−</Button>
-                                                <Button size="sm" className="cc-btn--icon" onClick={() => handleQuickAdjust(p, 1)} disabled={busy} aria-label={`Sumar 1 a ${p.name}`}>+</Button>
-                                                <Button size="sm" onClick={() => setRestocking(p)} disabled={busy}>Reponer</Button>
-                                            </>
-                                        )}
-                                        <Button size="sm" variant="ghost" onClick={() => setEditing(p)}>Editar</Button>
+
+                                    <div className="cc-item-actions">
                                         {p.is_active ? (
-                                            <Button size="sm" variant="ghost" onClick={() => handleRemove(p)} disabled={busy} aria-label={`Dar de baja ${p.name}`} title="Dar de baja">Baja</Button>
+                                            <>
+                                                {p.track_stock && (
+                                                    <Button size="sm" icon={PackagePlus} onClick={() => setRestocking(p)} disabled={busy}>Reponer</Button>
+                                                )}
+                                                <Button size="sm" variant="ghost" className="cc-btn--icon cc-hide-mobile" onClick={() => setEditing(p)} aria-label={`Editar ${p.name}`} title="Editar">
+                                                    <Pencil size={16} />
+                                                </Button>
+                                                <Button size="sm" variant="ghost" className="cc-btn--icon" onClick={() => handleRemove(p)} disabled={busy} aria-label={`Dar de baja ${p.name}`} title="Dar de baja">
+                                                    <Archive size={16} />
+                                                </Button>
+                                            </>
                                         ) : (
-                                            <Button size="sm" variant="ghost" onClick={() => handleReactivate(p)} disabled={busy}>Reactivar</Button>
+                                            <Button size="sm" icon={RotateCcw} onClick={() => handleReactivate(p)} disabled={busy}>Reactivar</Button>
                                         )}
                                     </div>
-                                </div>
+                                </li>
                             );
                         })}
-                    </div>
+                    </ul>
                 )}
             </div>
 

@@ -107,10 +107,10 @@ export default function CashTab({ business, register, movements, products, onReg
             </div>
 
             {modal === 'sale' && (
-                <CounterSaleModal businessId={business.id} products={products} onClose={closeModal} onDone={afterMovement} showToast={showToast} />
+                <CounterSaleModal business={business} products={products} onClose={closeModal} onDone={afterMovement} showToast={showToast} />
             )}
             {(modal === 'manual_income' || modal === 'manual_expense') && (
-                <ManualMovementModal businessId={business.id} type={modal} onClose={closeModal} onDone={afterMovement} showToast={showToast} />
+                <ManualMovementModal business={business} type={modal} onClose={closeModal} onDone={afterMovement} showToast={showToast} />
             )}
             {modal?.void && (
                 <VoidMovementModal movement={modal.void} onClose={closeModal} onDone={afterMovement} showToast={showToast} />
