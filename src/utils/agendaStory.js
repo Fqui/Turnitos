@@ -11,6 +11,18 @@ export const STORY_TEMPLATES = [
     { key: 'photo', label: 'Con foto' }
 ];
 
+// Courts: 'board' (one day, court by court) and 'bands' (several days in morning/afternoon/night) first
+export const SPORT_STORY_TEMPLATES = [
+    { key: 'board', label: 'Tablero', perCourt: true },
+    { key: 'bands', label: 'Franjas con foto', perCourt: true },
+    { key: 'brand', label: 'Color del negocio' },
+    { key: 'photo', label: 'Con foto' }
+];
+
+export const getStoryTemplates = (option) => (option?.kind === 'sport' ? SPORT_STORY_TEMPLATES : STORY_TEMPLATES);
+
+const SPORT_HOOKS = { padel: '¿Sale pádel?', futbol: '¿Sale fulbito?', tenis: '¿Sale tenis?' };
+
 const SANS = '"Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif';
 const SERIF = '"Cormorant Garamond", Georgia, "Times New Roman", serif';
 const SCRIPT = '"Great Vibes", "Brush Script MT", cursive';
@@ -34,6 +46,8 @@ let extraFontsLink = null;
 export async function loadStoryFonts() {
     if (typeof document === 'undefined' || !document.fonts) return;
     if (!extraFontsLink) {
+        // Italic Plus Jakarta Sans (bundled, only the story uses it) for the sport templates
+        await import('@fontsource-variable/plus-jakarta-sans/wght-italic.css').catch(() => null);
         extraFontsLink = document.createElement('link');
         extraFontsLink.rel = 'stylesheet';
         extraFontsLink.href = EXTRA_FONTS_URL;
@@ -44,7 +58,7 @@ export async function loadStoryFonts() {
         }), 3000);
     }
     const faces = [
-        `600 40px ${SANS}`, `700 40px ${SANS}`, `800 40px ${SANS}`,
+        `600 40px ${SANS}`, `700 40px ${SANS}`, `800 40px ${SANS}`, `italic 800 40px ${SANS}`,
         `500 40px ${SERIF}`, `600 40px ${SERIF}`, `400 40px ${SCRIPT}`
     ];
     await withTimeout(Promise.all(faces.map(face => document.fonts.load(face).catch(() => null))), 4000);
@@ -92,6 +106,7 @@ function initials(name) {
 }
 
 function setFont(ctx, weight, size, family, spacing = 0) {
+    // weight may carry the style: 'italic 800'
     ctx.font = `${weight} ${size}px ${family}`;
     if ('letterSpacing' in ctx) ctx.letterSpacing = `${spacing}px`;
 }
@@ -380,9 +395,315 @@ function drawPhoto(ctx, data) {
     drawLinkPill(ctx, data.link, 1770, { bg: accent, fg: '#0E1411' });
 }
 
-const DRAWERS = { elegant: drawElegant, brand: drawBrand, photo: drawPhoto };
+// ---------- Courts ----------
+
+const INK = '#0E1411';
+
+function sportAccent(color) {
+    const accent = hexToRgb(color) ? color : '#3ECF8E';
+    return { accent, accentInk: isLight(accent) ? INK : '#ffffff' };
+}
+
+// Background photo with the cover's focus point, or a soft glow of the accent without photo
+function drawSportBackground(ctx, data, height, accent) {
+    if (data.cover) {
+        const frame = data.coverFrame || { x: 50, y: 50, z: 1 };
+        drawCover(ctx, data.cover, 0, 0, STORY_WIDTH, height, frame, frame.z);
+        return true;
+    }
+    const glow = ctx.createRadialGradient(STORY_WIDTH * 0.75, 0, 40, STORY_WIDTH * 0.75, 0, height * 1.1);
+    glow.addColorStop(0, accent);
+    glow.addColorStop(1, 'rgba(14,20,17,0)');
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, STORY_WIDTH, height);
+    ctx.globalAlpha = 1;
+    return false;
+}
+
+// Rounded label with text, left aligned at x; returns its width
+function drawTag(ctx, text, x, centerY, { bg, fg, size = 40, height = 72, padX = 24 }) {
+    setFont(ctx, 800, size, SANS);
+    const width = ctx.measureText(text).width + padX * 2;
+    roundRect(ctx, x, centerY - height / 2, width, height, 14);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.fillStyle = fg;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + padX, centerY + 2);
+    return width;
+}
+
+function drawBoard(ctx, data) {
+    const { accent, accentInk } = sportAccent(data.color);
+    const board = data.board || { courts: [], rows: [] };
+    ctx.fillStyle = INK;
+    ctx.fillRect(0, 0, STORY_WIDTH, STORY_HEIGHT);
+
+    const photoH = 760;
+    drawSportBackground(ctx, data, photoH, accent);
+    const shade = ctx.createLinearGradient(0, 0, 0, photoH);
+    shade.addColorStop(0, 'rgba(14,20,17,0.25)');
+    shade.addColorStop(0.45, 'rgba(14,20,17,0.4)');
+    shade.addColorStop(1, INK);
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, STORY_WIDTH, photoH);
+
+    // Logo and name
+    const logoSize = 120;
+    drawLogo(ctx, data, PAD_X + logoSize / 2, 96 + logoSize / 2, logoSize, { bg: '#ffffff', fg: INK, family: SANS, weight: 800 });
+    ctx.beginPath();
+    ctx.arc(PAD_X + logoSize / 2, 96 + logoSize / 2, logoSize / 2, 0, Math.PI * 2);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.5)';
+    ctx.shadowBlur = 12;
+    fitFont(ctx, data.name, 800, 42, SANS, CONTENT_W - logoSize - 26, 26);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(data.name, PAD_X + logoSize + 26, 96 + logoSize / 2);
+    ctx.restore();
+
+    // Title and tags
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    setFont(ctx, 'italic 800', 132, SANS, -4);
+    ctx.fillText('CANCHAS', PAD_X, 520);
+    ctx.fillText('LIBRES', PAD_X, 640);
+    const tagW = drawTag(ctx, data.dayLabel || '', PAD_X, 712, { bg: accent, fg: accentInk });
+    if (data.durationLabel) {
+        drawTag(ctx, `Turnos de ${data.durationLabel}`, PAD_X + tagW + 16, 712, { bg: 'rgba(255,255,255,0.14)', fg: '#ffffff' });
+    }
+
+    // Grid: one column per court
+    const top = 800;
+    const bottom = 1610;
+    const hourW = 170;
+    const gap = 14;
+    const cols = Math.max(1, board.courts.length);
+    const colW = (CONTENT_W - hourW - gap * cols) / cols;
+    const headerH = 50;
+    const rows = board.rows;
+    const cellH = rows.length > 0 ? Math.min(92, (bottom - top - headerH - gap - gap * (rows.length - 1)) / rows.length) : 92;
+    const cellText = Math.round(Math.min(36, cellH * 0.4));
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    board.courts.forEach((court, i) => {
+        const cx = PAD_X + hourW + gap + i * (colW + gap) + colW / 2;
+        fitFont(ctx, court, 700, 30, SANS, colW - 8, 18);
+        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.fillText(court, cx, top + headerH / 2);
+    });
+
+    let y = top + headerH + gap;
+    rows.forEach(row => {
+        setFont(ctx, 800, Math.round(Math.min(44, cellH * 0.5)), SANS);
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.fillText(row.time, PAD_X, y + cellH / 2 + 2);
+        row.free.forEach((isFree, i) => {
+            const x = PAD_X + hourW + gap + i * (colW + gap);
+            roundRect(ctx, x + 1.5, y + 1.5, colW - 3, cellH - 3, 18);
+            ctx.textAlign = 'center';
+            if (isFree) {
+                ctx.fillStyle = accent;
+                ctx.fill();
+                fitFont(ctx, 'LIBRE', 800, cellText, SANS, colW - 16, 16, 1);
+                ctx.fillStyle = accentInk;
+                ctx.fillText('LIBRE', x + colW / 2, y + cellH / 2 + 2);
+            } else {
+                ctx.save();
+                ctx.setLineDash([12, 10]);
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+                ctx.stroke();
+                ctx.restore();
+                fitFont(ctx, 'Ocupada', 600, Math.round(cellText * 0.85), SANS, colW - 16, 14);
+                ctx.fillStyle = 'rgba(255,255,255,0.3)';
+                ctx.fillText('Ocupada', x + colW / 2, y + cellH / 2 + 2);
+            }
+        });
+        y += cellH + gap;
+    });
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+
+    setFont(ctx, 700, 38, SANS);
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('Reservá tu cancha en', STORY_WIDTH / 2, 1690);
+    drawLinkPill(ctx, data.link, 1780, { bg: '#ffffff', fg: INK });
+}
+
+const BAND_LABELS = [['morning', 'Mañana'], ['afternoon', 'Tarde'], ['night', 'Noche']];
+
+function drawBands(ctx, data) {
+    const { accent, accentInk } = sportAccent(data.color);
+    const days = data.bandDays || [];
+    const courtCount = Math.max(1, data.courtCount || 1);
+    const showDots = courtCount <= 4;
+
+    ctx.fillStyle = '#111512';
+    ctx.fillRect(0, 0, STORY_WIDTH, STORY_HEIGHT);
+    if (!drawSportBackground(ctx, data, STORY_HEIGHT, accent)) {
+        const fallback = ctx.createLinearGradient(0, 0, STORY_WIDTH, STORY_HEIGHT);
+        fallback.addColorStop(0, accent);
+        fallback.addColorStop(1, '#111111');
+        ctx.fillStyle = fallback;
+        ctx.fillRect(0, 0, STORY_WIDTH, STORY_HEIGHT);
+    }
+    const shade = ctx.createLinearGradient(0, 0, 0, STORY_HEIGHT);
+    shade.addColorStop(0, 'rgba(8,12,10,0.55)');
+    shade.addColorStop(0.4, 'rgba(8,12,10,0.78)');
+    shade.addColorStop(1, 'rgba(8,12,10,0.92)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, STORY_WIDTH, STORY_HEIGHT);
+
+    // Logo + name, centered together
+    const logoSize = 86;
+    const name = data.name.toUpperCase();
+    const nameSize = fitFont(ctx, name, 800, 38, SANS, CONTENT_W - logoSize - 20, 24, 1);
+    const groupW = logoSize + 20 + ctx.measureText(name).width;
+    const gx = (STORY_WIDTH - groupW) / 2;
+    drawLogo(ctx, data, gx + logoSize / 2, 150, logoSize, { bg: '#ffffff', fg: INK, family: SANS, weight: 800 });
+    setFont(ctx, 800, nameSize, SANS, 1);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(name, gx + logoSize + 20, 152);
+
+    // Hook and subtitle
+    const hook = SPORT_HOOKS[data.sport] || '¿Sale partido?';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    fitFont(ctx, hook, 'italic 800', 150, SANS, CONTENT_W, 80, -5);
+    ctx.fillText(hook, STORY_WIDTH / 2, 380);
+    setFont(ctx, 600, 42, SANS);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillText(data.durationLabel ? `Turnos libres de ${data.durationLabel}` : 'Turnos libres', STORY_WIDTH / 2, 460);
+
+    // Day cards, scaled down together when they don't fit
+    const left = 64;
+    const cardW = STORY_WIDTH - left * 2;
+    const pad = 26;
+    const bandH = 66;
+    const bandGap = 14;
+    const cardH = pad * 2 + bandH * 3 + bandGap * 2;
+    const cardGap = 26;
+    const top = 530;
+    const bottom = showDots ? 1580 : 1640;
+    const natural = days.length * cardH + Math.max(0, days.length - 1) * cardGap;
+    const scale = Math.min(1, (bottom - top) / Math.max(1, natural));
+    const offsetX = left + (cardW - cardW * scale) / 2;
+    const startY = top + Math.max(0, (bottom - top - natural * scale) / 2);
+
+    ctx.save();
+    ctx.translate(offsetX, startY);
+    ctx.scale(scale, scale);
+    days.forEach((day, d) => {
+        const y = d * (cardH + cardGap);
+        roundRect(ctx, 0, y, cardW, cardH, 30);
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+        ctx.stroke();
+
+        // Day: short name + big number
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        setFont(ctx, 800, 34, SANS, 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        ctx.fillText(day.name.slice(0, 3).toUpperCase(), pad + 4, y + cardH / 2 - 28);
+        setFont(ctx, 'italic 800', 96, SANS, -3);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(String(day.dayNumber), pad, y + cardH / 2 + 62);
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+
+        const labelX = pad + 150;
+        const chipsX = labelX + 124;
+        const chipsMax = cardW - pad;
+        BAND_LABELS.forEach(([key, label], b) => {
+            const cy = y + pad + b * (bandH + bandGap) + bandH / 2;
+            if (key === 'night') {
+                drawTag(ctx, label, labelX, cy, { bg: accent, fg: accentInk, size: 30, height: 48, padX: 12 });
+            } else {
+                setFont(ctx, 700, 30, SANS);
+                ctx.fillStyle = 'rgba(255,255,255,0.7)';
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(label, labelX, cy + 2);
+            }
+
+            const items = day.bands[key] || [];
+            if (items.length === 0) {
+                setFont(ctx, 600, 30, SANS);
+                ctx.fillStyle = 'rgba(255,255,255,0.4)';
+                ctx.textAlign = 'left';
+                ctx.fillText('Completo', chipsX, cy + 2);
+                return;
+            }
+            let x = chipsX;
+            items.forEach(({ time, courts }) => {
+                setFont(ctx, 800, 34, SANS);
+                const textW = ctx.measureText(time).width;
+                const extraW = showDots ? courtCount * 17 : 54;
+                const chipW = 18 + textW + 10 + extraW + 12;
+                if (x + chipW > chipsMax) return;
+                roundRect(ctx, x, cy - bandH / 2, chipW, bandH, 14);
+                ctx.fillStyle = '#ffffff';
+                ctx.fill();
+                ctx.fillStyle = INK;
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(time, x + 18, cy + 2);
+                const dx = x + 18 + textW + 10;
+                if (showDots) {
+                    for (let k = 0; k < courtCount; k++) {
+                        ctx.beginPath();
+                        ctx.arc(dx + 6 + k * 17, cy, 6, 0, Math.PI * 2);
+                        ctx.fillStyle = k < courts ? accent : '#cfd6d2';
+                        ctx.fill();
+                    }
+                } else {
+                    setFont(ctx, 800, 26, SANS);
+                    ctx.fillStyle = '#5b6470';
+                    ctx.fillText(`×${courts}`, dx, cy + 2);
+                }
+                x += chipW + 10;
+            });
+        });
+    });
+    ctx.restore();
+
+    if (showDots) {
+        setFont(ctx, 600, 30, SANS);
+        const legend = '= una cancha libre en ese horario';
+        const legendW = 14 + 12 + ctx.measureText(legend).width;
+        const lx = (STORY_WIDTH - legendW) / 2;
+        ctx.beginPath();
+        ctx.arc(lx + 7, 1630, 7, 0, Math.PI * 2);
+        ctx.fillStyle = accent;
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(legend, lx + 26, 1632);
+    }
+
+    drawLinkPill(ctx, data.link, 1770, { bg: accent, fg: accentInk });
+}
+
+const DRAWERS = { elegant: drawElegant, brand: drawBrand, photo: drawPhoto, board: drawBoard, bands: drawBands };
 
 // data: { template, name, link, color, logo (img|null), cover (img|null), coverFrame, days, columns }
+// courts: board ({ courts, rows }), dayLabel, bandDays, courtCount, sport, durationLabel
 export function drawAgendaStory(canvas, data) {
     canvas.width = STORY_WIDTH;
     canvas.height = STORY_HEIGHT;

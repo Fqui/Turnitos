@@ -1,6 +1,6 @@
 // "Agenda abierta": free times of the next days for the story the business shares.
 // The times come from the same functions as the public booking (availableSlots / rentalSchedule).
-import { getDayHours, getSlotInterval, getServiceSlots, getSportSlots, getCourtDurations } from './availableSlots';
+import { getDayHours, getSlotInterval, getServiceSlots, getSportSlots, getCourtDurations, timeToMinutes, minutesToTime } from './availableSlots';
 import { getRentalSchedule, hasRentalSchedule, getStartOptions } from './rentalSchedule';
 import { groupCourtsBySport } from './sports';
 import { isRentalBusiness } from './businessUtils';
@@ -154,6 +154,98 @@ export function pickSpread(times, max) {
     const picked = new Set();
     for (let i = 0; i < max; i++) picked.add(Math.round(i * (times.length - 1) / (max - 1)));
     return [...picked].sort((a, b) => a - b).map(i => times[i]);
+}
+
+// Bookings that matter for one date (rentals also look at the day before)
+function bookingsForDate(option, date, bookingsByDate) {
+    const own = bookingsByDate[toDateKey(date)] || [];
+    if (option?.kind !== 'rental') return own;
+    const prev = new Date(date.getFullYear(), date.getMonth(), date.getDate() - 1);
+    return [...(bookingsByDate[toDateKey(prev)] || []), ...own];
+}
+
+// Free start times of each court of a sport option, as Sets (same rules as the public booking)
+function freeByCourt(business, option, date, dayBookings, now) {
+    return option.courts.map(court => new Set(getFreeTimes(business, { ...option, courts: [court], mixed: true }, date, dayBookings, now)));
+}
+
+// "Cancha 1 (blindex)" -> "Cancha 1": the header of a narrow column
+export function shortCourtName(name) {
+    return String(name || '').replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim() || 'Cancha';
+}
+
+const BOARD_MAX_ROWS = 9;
+
+// One day, court by court: rows every `duration` minutes from opening, each with free/busy per court.
+// fromHour hides the earlier rows. Returns { courts: [names], rows: [{ time, free: [bool] }] }
+export function buildCourtBoard(business, option, date, bookingsByDate, { fromHour = 0 } = {}, now = new Date()) {
+    if (!business || option?.kind !== 'sport') return { courts: [], rows: [] };
+    const { open, close, ranges, isClosed } = getDayHours(business, date);
+    if (isClosed || (open === '00:00' && close === '00:00')) return { courts: [], rows: [] };
+
+    const windows = (Array.isArray(ranges) ? ranges.filter(r => r?.open && r?.close) : []);
+    const spans = (windows.length > 0 ? windows : [{ open, close }]).map(w => {
+        const start = timeToMinutes(w.open);
+        let end = timeToMinutes(w.close);
+        if (end <= start) end += 1440;
+        return [start, end];
+    });
+
+    const dayBookings = bookingsForDate(option, date, bookingsByDate);
+    const free = freeByCourt(business, option, date, dayBookings, now);
+    // Times a court could take with no bookings at all: tells busy rows from past or closed ones
+    const possible = new Set(getFreeTimes(business, { ...option, courts: [option.courts[0]], mixed: true }, date, [], now));
+
+    // Rows a whole turn apart, on the same start grid as the public booking
+    const interval = getSlotInterval(business, option.mixed ? option.sport : (business.category || '')) || 30;
+    const step = Math.max(interval, Math.ceil(option.duration / interval) * interval);
+    let rows = [];
+    spans.forEach(([start, end]) => {
+        for (let t = start; t + option.duration <= end; t += step) {
+            if (t < fromHour * 60) continue;
+            const time = minutesToTime(t);
+            if (!possible.has(time)) continue;
+            rows.push({ time, free: free.map(set => set.has(time)) });
+        }
+    });
+
+    // Too many rows: first drop the fully booked ones at the start, then spread over the day
+    while (rows.length > BOARD_MAX_ROWS && rows.length > 0 && !rows[0].free.some(Boolean)) rows.shift();
+    // Still too many: keep every 2nd (3rd...) row so the times stay evenly spaced
+    if (rows.length > BOARD_MAX_ROWS) {
+        const stride = Math.ceil(rows.length / BOARD_MAX_ROWS);
+        rows = rows.filter((_, i) => i % stride === 0);
+    }
+    if (!rows.some(row => row.free.some(Boolean))) rows = [];
+
+    return { courts: option.courts.map(c => shortCourtName(c.name)), rows };
+}
+
+// Part of the day of a "HH:MM": morning before 13, afternoon before 19, then night (after midnight too)
+function bandOf(time) {
+    const minutes = timeToMinutes(time);
+    if (minutes < 6 * 60) return 'night';
+    if (minutes < 13 * 60) return 'morning';
+    if (minutes < 19 * 60) return 'afternoon';
+    return 'night';
+}
+
+// Several days split in morning / afternoon / night, each time with how many courts are free.
+// [{ key, name, dayNumber, bands: { morning: [{ time, courts }], afternoon, night } }]
+export function buildBandDays(business, option, dates, bookingsByDate, maxPerBand = 3, now = new Date()) {
+    if (option?.kind !== 'sport') return [];
+    return dates.map(date => {
+        const dayBookings = bookingsForDate(option, date, bookingsByDate);
+        const free = freeByCourt(business, option, date, dayBookings, now);
+        const times = getFreeTimes(business, option, date, dayBookings, now);
+        const bands = { morning: [], afternoon: [], night: [] };
+        times.forEach(time => {
+            const courts = free.filter(set => set.has(time)).length;
+            if (courts > 0) bands[bandOf(time)].push({ time, courts });
+        });
+        Object.keys(bands).forEach(k => { bands[k] = pickSpread(bands[k], maxPerBand); });
+        return { key: toDateKey(date), name: DAY_NAMES[date.getDay()], dayNumber: date.getDate(), bands };
+    }).filter(day => day.bands.morning.length + day.bands.afternoon.length + day.bands.night.length > 0);
 }
 
 // Days with free times, ready to draw: [{ key, name, dayNumber, times }]

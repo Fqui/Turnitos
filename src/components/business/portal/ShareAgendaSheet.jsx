@@ -6,9 +6,9 @@ import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock';
 import { buildBusinessShareUrl, displayShareUrl, isPhoneLayout } from '../../../utils/share';
 import { getCoverImage } from '../../../utils/imageUtils';
 import { parseFrame } from '../../../utils/imageFrame';
-import { getAgendaOptions, buildAgendaDays, nextDates, toDateKey } from '../../../utils/openAgenda';
+import { getAgendaOptions, buildAgendaDays, buildCourtBoard, buildBandDays, nextDates, toDateKey } from '../../../utils/openAgenda';
 import {
-    STORY_TEMPLATES,
+    getStoryTemplates,
     loadStoryFonts,
     loadStoryImage,
     drawAgendaStory,
@@ -20,6 +20,21 @@ const DAY_CHOICES = [
     { value: 5, label: 'Próx. 5 días' },
     { value: 7, label: 'Semana' }
 ];
+const FROM_CHOICES = [
+    { value: 0, label: 'Todo el día' },
+    { value: 14, label: 'Desde las 14' },
+    { value: 18, label: 'Desde las 18' }
+];
+const WEEKDAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+// "Hoy · Lunes 28", "Mañana · Martes 29", "Miércoles 30"
+function boardDayLabel(date, index) {
+    const base = `${WEEKDAYS[date.getDay()]} ${date.getDate()}`;
+    if (index === 0) return `Hoy · ${base}`;
+    if (index === 1) return `Mañana · ${base}`;
+    return base;
+}
+
 const MAX_CHOICES = [
     { value: 4, label: 'Hasta 4' },
     { value: 6, label: 'Hasta 6' }
@@ -65,10 +80,13 @@ function ChipGroup({ label, choices, value, onChange }) {
 export default function ShareAgendaSheet({ business, onClose }) {
     const [phone] = useState(isPhoneLayout);
     const options = useMemo(() => getAgendaOptions(business), [business]);
-    const [dayCount, setDayCount] = useState(5);
+    const isSport = options[0]?.kind === 'sport';
+    const [dayCount, setDayCount] = useState(isSport ? 3 : 5);
     const [optionKey, setOptionKey] = useState(() => options[0]?.key || null);
     const [maxPerDay, setMaxPerDay] = useState(4);
-    const [template, setTemplate] = useState('elegant');
+    const [template, setTemplate] = useState(isSport ? 'board' : 'elegant');
+    const [pickedBoardDay, setBoardDay] = useState(null);
+    const [fromHour, setFromHour] = useState(0);
     const [bookingsByDate, setBookingsByDate] = useState(null);
     const [assets, setAssets] = useState(null);
     const [loadError, setLoadError] = useState(false);
@@ -80,7 +98,12 @@ export default function ShareAgendaSheet({ business, onClose }) {
     useBodyScrollLock(true);
 
     const link = displayShareUrl(buildBusinessShareUrl(business?.slug));
-    const option = options.find(o => o.key === optionKey) || options[0] || null;
+    const option = useMemo(() => options.find(o => o.key === optionKey) || options[0] || null, [options, optionKey]);
+    const templates = useMemo(() => getStoryTemplates(option), [option]);
+    const activeTemplate = useMemo(() => (templates.some(t => t.key === template) ? template : templates[0].key), [templates, template]);
+    const isBoard = activeTemplate === 'board';
+    const isBands = activeTemplate === 'bands';
+    const weekDates = useMemo(() => nextDates(7), []);
 
     useEffect(() => {
         const previousFocus = document.activeElement;
@@ -129,18 +152,32 @@ export default function ShareAgendaSheet({ business, onClose }) {
     }, [business]);
 
     const days = useMemo(() => {
-        if (!bookingsByDate || !option) return [];
+        if (!bookingsByDate || !option || isBoard || isBands) return [];
         return buildAgendaDays(business, option, nextDates(dayCount), bookingsByDate, maxPerDay);
-    }, [business, option, dayCount, bookingsByDate, maxPerDay]);
+    }, [business, option, dayCount, bookingsByDate, maxPerDay, isBoard, isBands]);
+
+    // Courts: one day court by court (today, or tomorrow when today is over), or the next days
+    // with free courts split in morning / afternoon / night
+    const boards = useMemo(() => {
+        if (!bookingsByDate || !isBoard) return null;
+        return weekDates.map(date => buildCourtBoard(business, option, date, bookingsByDate, { fromHour }));
+    }, [business, option, weekDates, bookingsByDate, fromHour, isBoard]);
+    const boardDay = pickedBoardDay ?? (boards && !boards[0].rows.length && boards[1]?.rows.length ? 1 : 0);
+    const board = boards ? boards[boardDay] : null;
+
+    const bandDays = useMemo(() => {
+        if (!bookingsByDate || !isBands) return [];
+        return buildBandDays(business, option, weekDates, bookingsByDate, 3).slice(0, dayCount);
+    }, [business, option, weekDates, dayCount, bookingsByDate, isBands]);
 
     const ready = Boolean(bookingsByDate && assets);
-    const hasDays = days.length > 0;
+    const hasDays = isBoard ? Boolean(board?.rows.length) : isBands ? bandDays.length > 0 : days.length > 0;
 
     const draw = useCallback((withImages = true) => {
         const canvas = canvasRef.current;
         if (!canvas || !assets) return null;
         return drawAgendaStory(canvas, {
-            template,
+            template: activeTemplate,
             name: business?.name || '',
             link,
             color: business?.brand_color || business?.primary_color || business?.button_color || '',
@@ -148,9 +185,15 @@ export default function ShareAgendaSheet({ business, onClose }) {
             cover: withImages ? assets.cover : null,
             coverFrame: assets.coverFrame,
             days,
-            columns: maxPerDay
+            columns: maxPerDay,
+            board,
+            dayLabel: boardDayLabel(weekDates[boardDay], boardDay),
+            bandDays,
+            courtCount: option?.courts?.length || 1,
+            sport: option?.sport,
+            durationLabel: option?.kind === 'sport' ? `${option.duration} min` : ''
         });
-    }, [assets, template, business, link, days, maxPerDay]);
+    }, [assets, activeTemplate, business, link, days, maxPerDay, board, weekDates, boardDay, bandDays, option]);
 
     useEffect(() => {
         if (ready) draw();
@@ -268,7 +311,9 @@ export default function ShareAgendaSheet({ business, onClose }) {
                             ? 'Armando tu agenda...'
                             : options.length === 0
                                 ? 'Cargá tus servicios para compartir la agenda.'
-                                : 'No quedan horarios libres en esos días. Probá con más días u otro servicio.'}
+                                : isBoard
+                                    ? 'Ese día no quedan canchas libres. Probá con otro día u otro horario.'
+                                    : 'No quedan horarios libres en esos días. Probá con más días u otro servicio.'}
                 </div>
             )}
         </div>
@@ -278,7 +323,19 @@ export default function ShareAgendaSheet({ business, onClose }) {
 
     const controls = (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
-            <ChipGroup label="Días" choices={DAY_CHOICES} value={dayCount} onChange={setDayCount} />
+            {isBoard ? (
+                <>
+                    <ChipGroup
+                        label="Día"
+                        choices={weekDates.map((date, i) => ({ value: i, label: i === 0 ? 'Hoy' : i === 1 ? 'Mañana' : `${WEEKDAYS[date.getDay()].slice(0, 3)} ${date.getDate()}` }))}
+                        value={boardDay}
+                        onChange={setBoardDay}
+                    />
+                    <ChipGroup label="Horarios" choices={FROM_CHOICES} value={fromHour} onChange={setFromHour} />
+                </>
+            ) : (
+                <ChipGroup label="Días" choices={DAY_CHOICES} value={dayCount} onChange={setDayCount} />
+            )}
             {options.length > 1 && options.length <= 4 && (
                 <ChipGroup
                     label={optionLabel}
@@ -299,11 +356,13 @@ export default function ShareAgendaSheet({ business, onClose }) {
                     </select>
                 </label>
             )}
-            <ChipGroup label="Horarios por día" choices={MAX_CHOICES} value={maxPerDay} onChange={setMaxPerDay} />
+            {!isBoard && !isBands && (
+                <ChipGroup label="Horarios por día" choices={MAX_CHOICES} value={maxPerDay} onChange={setMaxPerDay} />
+            )}
             <ChipGroup
                 label="Plantilla"
-                choices={STORY_TEMPLATES.map(t => ({ value: t.key, label: t.label }))}
-                value={template}
+                choices={templates.map(t => ({ value: t.key, label: t.label }))}
+                value={activeTemplate}
                 onChange={setTemplate}
             />
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '4px' }}>
